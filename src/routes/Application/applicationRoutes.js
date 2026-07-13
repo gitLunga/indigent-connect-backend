@@ -7,10 +7,10 @@ const requireRoles          = require('../../middleware/authorize');
 // All application routes require a valid token
 router.use(authenticate);
 
-// Middleware to prevent clients accessing another user's resources (IDOR guard)
-function ownClientOnly(req, res, next) {
-    const paramId = parseInt(req.params.clientUserId);
-    if (req.user.userType !== 'Client' || req.user.userId !== paramId) {
+// Middleware to prevent applicants accessing another user's resources (IDOR guard)
+function ownApplicantOnly(req, res, next) {
+    const paramId = parseInt(req.params.applicantId);
+    if (req.user.userType !== 'Applicant' || req.user.userId !== paramId) {
         return res.status(403).json({
             success: false,
             message: 'You can only access your own resources.',
@@ -20,75 +20,71 @@ function ownClientOnly(req, res, next) {
     next();
 }
 
-// ── Device catalog (clients browse, admins manage) ────────────────────────────
-router.get('/devices',        applicationController.getAvailableDevices);
-router.get('/devices/:deviceId', applicationController.getDeviceDetails);
-
-// ── Client routes ─────────────────────────────────────────────────────────────
+// ── Applicant routes ──────────────────────────────────────────────────────────
 router.get(
-    '/users/:clientUserId/applications/summary',
-    requireRoles('Client'),
-    ownClientOnly,
+    '/users/:applicantId/applications/summary',
+    requireRoles('Applicant'),
+    ownApplicantOnly,
     applicationController.getApplicationSummary
 );
 
 router.post(
     '/applications',
-    requireRoles('Client'),
+    requireRoles('Applicant'),
     applicationController.submitApplication
 );
 
 router.get(
-    '/users/:clientUserId/applications',
-    requireRoles('Client'),
-    ownClientOnly,
+    '/users/:applicantId/applications',
+    requireRoles('Applicant'),
+    ownApplicantOnly,
     applicationController.getUserApplications
 );
 
 router.get(
-    '/users/:clientUserId/applications/:applicationId',
-    requireRoles('Client'),
-    ownClientOnly,
+    '/users/:applicantId/applications/:applicationId',
+    requireRoles('Applicant'),
+    ownApplicantOnly,
     applicationController.getApplicationDetails
 );
 
 router.put(
-    '/users/:clientUserId/applications/:applicationId/cancel',
-    requireRoles('Client'),
-    ownClientOnly,
+    '/users/:applicantId/applications/:applicationId/cancel',
+    requireRoles('Applicant'),
+    ownApplicantOnly,
     applicationController.cancelApplication
 );
 
 router.post(
-    '/users/:clientUserId/applications/:applicationId/resubmit',
-    requireRoles('Client'),
-    ownClientOnly,
+    '/users/:applicantId/applications/:applicationId/resubmit',
+    requireRoles('Applicant'),
+    ownApplicantOnly,
     applicationController.resubmitApplication
 );
 
 router.get(
-    '/users/:clientUserId/eligibility',
-    requireRoles('Client'),
-    ownClientOnly,
+    '/users/:applicantId/eligibility',
+    requireRoles('Applicant'),
+    ownApplicantOnly,
     applicationController.checkEligibility
 );
 
 // ── Admin / operational routes ────────────────────────────────────────────────
 router.get(
     '/admin/applications/stats',
-    requireRoles('Admin', 'Manager', 'Finance'),
+    requireRoles('Admin', 'Intake_Clerk', 'Assessment_Officer'),
     applicationController.getApplicationStatistics
 );
 
 router.get(
     '/admin/applications',
-    requireRoles('Admin', 'Manager', 'Finance'),
+    requireRoles('Admin', 'Intake_Clerk', 'Assessment_Officer'),
     applicationController.getAllApplications
 );
 
 router.get(
     '/admin/applications/:applicationId',
-    requireRoles('Admin', 'Manager', 'Finance'),
+    requireRoles('Admin', 'Intake_Clerk', 'Assessment_Officer'),
     applicationController.getAdminApplicationDetails
 );
 
@@ -96,12 +92,6 @@ router.put(
     '/admin/applications/:applicationId/status',
     requireRoles('Admin'),
     applicationController.updateApplicationStatus
-);
-
-router.post(
-    '/admin/applications/:applicationId/place-order',
-    requireRoles('Admin'),
-    applicationController.placeOrder
 );
 
 module.exports = router;

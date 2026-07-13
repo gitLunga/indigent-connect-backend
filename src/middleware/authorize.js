@@ -1,9 +1,9 @@
-// requireRoles('Admin', 'Manager') — returns 403 if the authenticated user's
+// requireRoles('Admin', 'Intake_Clerk') — returns 403 if the authenticated user's
 // effective role is not in the allowed list.
 //
-// Client users get the synthetic role 'Client' so you can write:
-//   requireRoles('Client')
-// for client-only endpoints.
+// Applicants get the synthetic role 'Applicant' so you can write:
+//   requireRoles('Applicant')
+// for applicant-only endpoints.
 //
 // Must be used AFTER authenticate middleware.
 
@@ -17,7 +17,7 @@ module.exports = function requireRoles(...roles) {
             });
         }
 
-        const effectiveRole = req.user.userType === 'Client' ? 'Client' : req.user.role;
+        const effectiveRole = req.user.userType === 'Applicant' ? 'Applicant' : req.user.role;
 
         if (!roles.includes(effectiveRole)) {
             return res.status(403).json({

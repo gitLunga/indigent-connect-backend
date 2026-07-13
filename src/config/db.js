@@ -7,7 +7,7 @@ const pool = new Pool({
   port: parseInt(process.env.DB_PORT) || 5432,
   user: process.env.DB_USER || "postgres",
   password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME || "dojcd_new_db",
+  database: process.env.DB_NAME || "indigent_connect_db",
   // ✅ Add these
   max: 10, // max pool size
   min: 1, // keep 1 connection warm

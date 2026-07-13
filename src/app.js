@@ -6,18 +6,14 @@ const authRoutes = require('./routes/authRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const applicationRoutes = require('./routes/Application/applicationRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
-const deviceRoutes = require('./routes/deviceRoutes');
 const approverRoutes = require('./routes/approverRoutes');
 const auditRoutes    = require('./routes/auditRoutes');
 const slaRoutes        = require('./routes/slaRoutes');
 const reportRoutes     = require('./routes/reportRoutes');
-const contractRoutes   = require('./routes/contractRoutes');
 const profileRoutes    = require('./routes/profileRoutes');
-const pdfRoutes        = require('./routes/pdfRoutes');
-const returnRoutes     = require('./routes/returnRoutes');
 const delegationRoutes = require('./routes/delegationRoutes');
 const budgetRoutes     = require('./routes/budgetRoutes');
-const clientRoutes     = require('./routes/clientRoutes');
+const applicantRoutes  = require('./routes/applicantRoutes');
 const { startSlaAlertJob } = require('./services/slaAlertJob');
 
 require("./config/db"); // Initialize DB connection
@@ -81,20 +77,14 @@ app.use('/api/applications', applicationRoutes);
 
 app.use('/api/notifications', notificationRoutes);
 
-//device routes
-app.use('/api', deviceRoutes);
-
 app.use('/api/approver', approverRoutes);
 app.use('/api/audit',   auditRoutes);
 app.use('/api/sla',       slaRoutes);
 app.use('/api/reports',   reportRoutes);
-app.use('/api/contracts', contractRoutes);
 app.use('/api/profile',     profileRoutes);
-app.use('/api/pdf',         pdfRoutes);
-app.use('/api/returns',     returnRoutes);
 app.use('/api/delegation',  delegationRoutes);
 app.use('/api/budget',      budgetRoutes);
-app.use('/api/client',      clientRoutes);
+app.use('/api/applicant',   applicantRoutes);
 
 // ── SLA alert job — start after routes are registered ─────────────────────────
 startSlaAlertJob();

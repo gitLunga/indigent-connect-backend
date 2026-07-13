@@ -4,95 +4,95 @@ const approverController = require('../controllers/approverController');
 const adminController    = require('../controllers/adminController');
 const authenticate               = require('../middleware/authenticate');
 const requireRoles               = require('../middleware/authorize');
-const requireManagerOrDelegate   = require('../middleware/requireManagerOrDelegate');
+const requireApproverOrDelegate  = require('../middleware/requireApproverOrDelegate');
 
 // All approver routes require a valid token
 router.use(authenticate);
 
-// ── Document read access for Manager / Finance / Admin ────────────────────────
+// ── Document read access for Intake Clerk / Assessment Officer / Admin ───────
 // Admin routes lock down /api/admin/* to Admin only, so expose read-only
-// document endpoints here so approvers can fetch client docs for review.
-const canViewDocs = requireRoles('Manager', 'Approver', 'Finance', 'Admin');
-router.get('/client-users/:id/documents', canViewDocs, (req, res) => adminController.getAllUserDocuments(req, res));
+// document endpoints here so approvers can fetch applicant docs for review.
+const canViewDocs = requireRoles('Intake_Clerk', 'Assessment_Officer', 'Supervisor', 'Admin');
+router.get('/applicants/:id/documents', canViewDocs, (req, res) => adminController.getAllUserDocuments(req, res));
 router.get('/documents/:id/view',         canViewDocs, (req, res) => adminController.viewDocument(req, res));
 router.get('/documents/:id/download',     canViewDocs, (req, res) => adminController.downloadDocument(req, res));
 
-// ── My department's clients ───────────────────────────────────────────────────
+// ── My department's applicants ─────────────────────────────────────────────────
 router.get(
-    '/my-clients',
-    requireRoles('Manager', 'Approver', 'Finance', 'Admin'),
-    (req, res) => approverController.getMyClients(req, res)
+    '/my-applicants',
+    requireRoles('Intake_Clerk', 'Assessment_Officer', 'Supervisor', 'Admin'),
+    (req, res) => approverController.getMyApplicants(req, res)
 );
 
-// ── Shared (Manager + Approver + Finance + Admin) ─────────────────────────────
+// ── Shared (Intake Clerk + Assessment Officer + Supervisor + Admin) ──────────
 router.get(
     '/applications/:id',
-    requireRoles('Manager', 'Approver', 'Finance', 'Admin'),
+    requireRoles('Intake_Clerk', 'Assessment_Officer', 'Supervisor', 'Admin'),
     (req, res) => approverController.getApplicationDetail(req, res)
 );
 
 router.get(
     '/applications/:id/history',
-    requireRoles('Manager', 'Approver', 'Finance', 'Admin'),
+    requireRoles('Intake_Clerk', 'Assessment_Officer', 'Supervisor', 'Admin'),
     (req, res) => approverController.getApplicationHistory(req, res)
 );
 
-// ── Manager (Approver 1) ──────────────────────────────────────────────────────
+// ── Intake Clerk (Approver 1) ─────────────────────────────────────────────────
 router.get(
-    '/manager/queue',
-    requireRoles('Manager', 'Approver', 'Admin'),
-    (req, res) => approverController.getManagerQueue(req, res)
-);
-
-router.get(
-    '/manager/stats',
-    requireRoles('Manager', 'Approver', 'Admin'),
-    (req, res) => approverController.getManagerStats(req, res)
-);
-
-router.post(
-    '/manager/applications/:id/approve',
-    requireManagerOrDelegate,
-    (req, res) => approverController.managerApprove(req, res)
-);
-
-router.post(
-    '/manager/applications/:id/reject',
-    requireManagerOrDelegate,
-    (req, res) => approverController.managerReject(req, res)
-);
-
-// ── Manager bulk actions ──────────────────────────────────────────────────────
-router.post('/manager/bulk-approve', requireManagerOrDelegate, (req, res) => approverController.bulkManagerApprove(req, res));
-router.post('/manager/bulk-reject',  requireManagerOrDelegate, (req, res) => approverController.bulkManagerReject(req, res));
-
-// ── Finance (Approver 2) ──────────────────────────────────────────────────────
-router.get(
-    '/finance/queue',
-    requireRoles('Finance', 'Admin'),
-    (req, res) => approverController.getFinanceQueue(req, res)
+    '/intake/queue',
+    requireRoles('Intake_Clerk', 'Supervisor', 'Admin'),
+    (req, res) => approverController.getIntakeQueue(req, res)
 );
 
 router.get(
-    '/finance/stats',
-    requireRoles('Finance', 'Admin'),
-    (req, res) => approverController.getFinanceStats(req, res)
+    '/intake/stats',
+    requireRoles('Intake_Clerk', 'Supervisor', 'Admin'),
+    (req, res) => approverController.getIntakeStats(req, res)
 );
 
 router.post(
-    '/finance/applications/:id/approve',
-    requireRoles('Finance'),
-    (req, res) => approverController.financeApprove(req, res)
+    '/intake/applications/:id/approve',
+    requireApproverOrDelegate,
+    (req, res) => approverController.intakeApprove(req, res)
 );
 
 router.post(
-    '/finance/applications/:id/reject',
-    requireRoles('Finance'),
-    (req, res) => approverController.financeReject(req, res)
+    '/intake/applications/:id/reject',
+    requireApproverOrDelegate,
+    (req, res) => approverController.intakeReject(req, res)
 );
 
-// ── Finance bulk actions ──────────────────────────────────────────────────────
-router.post('/finance/bulk-approve', requireRoles('Finance'), (req, res) => approverController.bulkFinanceApprove(req, res));
-router.post('/finance/bulk-reject',  requireRoles('Finance'), (req, res) => approverController.bulkFinanceReject(req, res));
+// ── Intake bulk actions ───────────────────────────────────────────────────────
+router.post('/intake/bulk-approve', requireApproverOrDelegate, (req, res) => approverController.bulkIntakeApprove(req, res));
+router.post('/intake/bulk-reject',  requireApproverOrDelegate, (req, res) => approverController.bulkIntakeReject(req, res));
+
+// ── Assessment Officer (Approver 2) ───────────────────────────────────────────
+router.get(
+    '/assessment/queue',
+    requireRoles('Assessment_Officer', 'Admin'),
+    (req, res) => approverController.getAssessmentQueue(req, res)
+);
+
+router.get(
+    '/assessment/stats',
+    requireRoles('Assessment_Officer', 'Admin'),
+    (req, res) => approverController.getAssessmentStats(req, res)
+);
+
+router.post(
+    '/assessment/applications/:id/approve',
+    requireRoles('Assessment_Officer'),
+    (req, res) => approverController.assessmentApprove(req, res)
+);
+
+router.post(
+    '/assessment/applications/:id/reject',
+    requireRoles('Assessment_Officer'),
+    (req, res) => approverController.assessmentReject(req, res)
+);
+
+// ── Assessment bulk actions ───────────────────────────────────────────────────
+router.post('/assessment/bulk-approve', requireRoles('Assessment_Officer'), (req, res) => approverController.bulkAssessmentApprove(req, res));
+router.post('/assessment/bulk-reject',  requireRoles('Assessment_Officer'), (req, res) => approverController.bulkAssessmentReject(req, res));
 
 module.exports = router;

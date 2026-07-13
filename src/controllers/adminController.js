@@ -22,9 +22,9 @@ class AdminController {
     }
 
     // Get all client users
-    async getAllClientUsers(req, res) {
+    async getAllApplicants(req, res) {
         try {
-            const users = await adminService.getAllClientUsers();
+            const users = await adminService.getAllApplicants();
             res.status(200).json({
                 success: true,
                 message: 'Client users retrieved successfully',
@@ -44,10 +44,10 @@ class AdminController {
     }
 
     // Get client user by ID
-    async getClientUserById(req, res) {
+    async getApplicantById(req, res) {
         try {
             const {id} = req.params;
-            const user = await adminService.getClientUserById(id);
+            const user = await adminService.getApplicantById(id);
 
             res.status(200).json({
                 success: true,
@@ -66,86 +66,6 @@ class AdminController {
             });
         }
     }
-
-    // NEW METHOD: Download invoice
-    async downloadInvoice(req, res) {
-        try {
-            const {id} = req.params;
-            const url = await adminService.getInvoiceSignedUrl(parseInt(id));
-            const meta = await adminService.getClientInvoice(parseInt(id));
-            res.status(200).json({
-                success: true,
-                message: 'Download URL generated',
-                url: url,  // ← Just the /api/files/... URL
-                fileName: meta.fileName,
-                mimeType: meta.mimeType,
-            });
-        } catch (error) {
-            res.status(404).json({
-                success: false,
-                message: error.message,
-                data: null,
-            });
-        }
-    }
-
-    // NEW METHOD: View invoice (inline in browser)
-    async viewInvoice(req, res) {
-        try {
-            const {id} = req.params;
-            const url = await adminService.getInvoiceSignedUrl(parseInt(id));
-            const meta = await adminService.getClientInvoice(parseInt(id));
-            res.status(200).json({
-                success: true,
-                message: 'Invoice URL generated',
-                url: url,  // ← Just the /api/files/... URL
-                fileName: meta.fileName,
-                mimeType: meta.mimeType,
-            });
-        } catch (error) {
-            res.status(404).json({
-                success: false,
-                message: error.message,
-                data: null,
-            });
-        }
-    }
-
-    // NEW METHOD: Get invoice info (metadata only)
-    async getInvoiceInfo(req, res) {
-        try {
-            const {id} = req.params;
-            const result = await adminService.getClientUserById(id);
-
-            if (!result.invoice_path) {
-                return res.status(404).json({
-                    success: false,
-                    message: 'No invoice found for this user',
-                    data: null
-                });
-            }
-
-            const invoicePath = result.invoice_path;
-            res.status(200).json({
-                success: true,
-                message: 'Invoice info retrieved successfully',
-                data: {
-                    file_name: path.basename(invoicePath),
-                    file_size: null,
-                    uploaded_date: result.updated_at || result.created_at,
-                    mime_type: adminService.getMimeType(invoicePath),
-                }
-            });
-
-        } catch (error) {
-            res.status(404).json({
-                success: false,
-                message: error.message,
-                data: null
-            });
-        }
-    }
-
 
     // Get all operational users
     async getAllOperationalUsers(req, res) {
@@ -231,10 +151,10 @@ class AdminController {
         }
     }
 
-    async updateClientUser(req, res) {
+    async updateApplicant(req, res) {
         try {
             const { id } = req.params;
-            const updated = await adminService.updateClientUser(id, req.body);
+            const updated = await adminService.updateApplicant(id, req.body);
             res.json({ success: true, message: 'Client user updated successfully.', data: { user: updated }, timestamp: new Date().toISOString() });
         } catch (err) {
             const status = err.message.includes('already in use') ? 409
@@ -243,10 +163,10 @@ class AdminController {
         }
     }
 
-    async deleteClientUser(req, res) {
+    async deleteApplicant(req, res) {
         try {
             const { id } = req.params;
-            const result = await adminService.deleteClientUser(id);
+            const result = await adminService.deleteApplicant(id);
             res.json({ success: true, message: 'Client user deactivated.', data: { user: result }, timestamp: new Date().toISOString() });
         } catch (err) {
             const status = err.message.includes('not found') ? 404 : 500;
@@ -558,16 +478,6 @@ class AdminController {
         }
     }
 
-    async getInvoiceSignedUrl(req, res) {
-        try {
-            const {id} = req.params;
-            const signedUrl = await adminService.getInvoiceSignedUrl(parseInt(id));
-            res.status(200).json({success: true, message: 'Signed URL generated', data: {url: signedUrl}});
-        } catch (error) {
-            res.status(404).json({success: false, message: error.message, data: null});
-        }
-    }
-
     // ── CREATE OPERATIONAL USER ──────────────────────────────────────────────────
     async createOperationalUser(req, res) {
         try {
@@ -592,7 +502,7 @@ class AdminController {
                 });
             }
 
-            const validRoles = ['Admin', 'MTN_Staff', 'Approver', 'Manager', 'Finance', 'Support'];
+            const validRoles = ['Admin', 'Intake_Clerk', 'Assessment_Officer', 'Supervisor'];
             if (!validRoles.includes(user_role)) {
                 return res.status(400).json({
                     success: false,
@@ -637,7 +547,7 @@ class AdminController {
             }
 
             if (user_role) {
-                const validRoles = ['Admin', 'MTN_Staff', 'Approver', 'Manager', 'Finance', 'Support'];
+                const validRoles = ['Admin', 'Intake_Clerk', 'Assessment_Officer', 'Supervisor'];
                 if (!validRoles.includes(user_role)) {
                     return res.status(400).json({
                         success: false,
@@ -746,10 +656,10 @@ class AdminController {
         try {
             const { id } = req.params;
 
-            // Block Manager and Finance from being promoted to Super Admin.
+            // Block Intake_Clerk, Assessment_Officer and Supervisor from being promoted to Super Admin.
             // They are operational approvers — super-admin is an admin-tier privilege.
             const targetUser = await adminService.getOperationalUserById(id);
-            if (targetUser && ['Manager', 'Finance'].includes(targetUser.user_role)) {
+            if (targetUser && ['Intake_Clerk', 'Assessment_Officer', 'Supervisor'].includes(targetUser.user_role)) {
                 return res.status(403).json({
                     success: false,
                     message: `${targetUser.user_role} accounts cannot be promoted to Super Admin. This privilege is reserved for Admin-role users only.`,
@@ -787,10 +697,10 @@ class AdminController {
                 });
             }
 
-            // Block Manager and Finance from being demoted — they are not super admins.
+            // Block Intake_Clerk, Assessment_Officer and Supervisor from being demoted — they are not super admins.
             // Their access is managed through role assignment, not super-admin flags.
             const targetUser = await adminService.getOperationalUserById(id);
-            if (targetUser && ['Manager', 'Finance'].includes(targetUser.user_role)) {
+            if (targetUser && ['Intake_Clerk', 'Assessment_Officer', 'Supervisor'].includes(targetUser.user_role)) {
                 return res.status(403).json({
                     success: false,
                     message: `${targetUser.user_role} accounts are not super admins and cannot be demoted. Manage their access through role assignment instead.`,

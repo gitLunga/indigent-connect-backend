@@ -33,11 +33,6 @@ class BudgetController {
             return ok(res, { message: 'Budget record deleted.' });
         } catch (err) { return fail(res, err.message, err.message.includes('not found') ? 404 : 500); }
     }
-
-    async spend(req, res) {
-        try { return ok(res, await budgetService.getBudgetVsSpend(req.query.fiscal_year)); }
-        catch (err) { return fail(res, err.message); }
-    }
 }
 
 module.exports = new BudgetController();

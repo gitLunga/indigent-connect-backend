@@ -6,7 +6,7 @@ const requireRoles         = require('../middleware/authorize');
 
 router.use(authenticate);
 
-const canDelegate = requireRoles('Manager', 'Approver', 'Admin');
+const canDelegate = requireRoles('Intake_Clerk', 'Assessment_Officer', 'Supervisor', 'Admin');
 
 router.get ('/eligible',  canDelegate, (req, res) => delegationController.eligibleDelegates(req, res));
 router.get ('/mine',      canDelegate, (req, res) => delegationController.myDelegation(req, res));

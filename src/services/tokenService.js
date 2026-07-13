@@ -83,7 +83,7 @@ async function refreshTokens(rawToken) {
         }
     } else {
         const userResult = await db.query(
-            `SELECT department_id FROM client_user WHERE client_user_id = $1`,
+            `SELECT department_id FROM applicant WHERE applicant_id = $1`,
             [userId]
         );
         if (userResult.rows.length > 0) departmentId = userResult.rows[0].department_id || null;

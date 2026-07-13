@@ -1,6 +1,6 @@
 const nodemailer = require('nodemailer');
 
-const FROM = process.env.EMAIL_FROM || 'DOJCD Connect <noreply@dojcd.gov.za>';
+const FROM = process.env.EMAIL_FROM || 'IndigentConnect <noreply@indigentconnect.gov.za>';
 const DEV  = !process.env.EMAIL_HOST;
 
 // Transporter is created lazily so a missing config does not crash the server.
@@ -60,20 +60,20 @@ function wrap(body) {
     return `
     <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;border:1px solid #e0e0e0;border-radius:8px;">
       <div style="background:#1a237e;padding:16px;border-radius:6px 6px 0 0;margin-bottom:24px;">
-        <h2 style="color:#fff;margin:0;font-size:20px;">DOJCD Connect</h2>
+        <h2 style="color:#fff;margin:0;font-size:20px;">IndigentConnect</h2>
       </div>
       ${body}
       <hr style="margin:24px 0;border:none;border-top:1px solid #e0e0e0;">
-      <p style="font-size:12px;color:#888;">This is an automated message from the DOJCD Connect system. Do not reply to this email.</p>
+      <p style="font-size:12px;color:#888;">This is an automated message from the IndigentConnect system. Do not reply to this email.</p>
     </div>`;
 }
 
-async function sendWelcomeClient(to, firstName) {
-    return send(to, 'Welcome to DOJCD Connect', wrap(`
+async function sendWelcomeApplicant(to, firstName) {
+    return send(to, 'Welcome to IndigentConnect', wrap(`
       <p>Dear ${firstName},</p>
-      <p>Your registration with <strong>DOJCD Connect</strong> was successful. You can now log in and complete your profile to apply for a device.</p>
-      <p>Next step: log in and complete your profile by uploading your ID, payslip, and proof of residence.</p>
-      <p>If you did not create this account, please contact your department administrator immediately.</p>
+      <p>Your registration with <strong>IndigentConnect</strong> was successful. You can now log in and complete your profile to apply for indigent registration.</p>
+      <p>Next step: log in and complete your profile by uploading your ID, proof of income, and proof of residence.</p>
+      <p>If you did not create this account, please contact your local municipal office immediately.</p>
     `));
 }
 
@@ -85,51 +85,43 @@ async function sendProfileUnderReview(to, firstName) {
     `));
 }
 
-async function sendApplicationSubmitted(to, firstName, deviceName, applicationId) {
+async function sendApplicationSubmitted(to, firstName, applicationId) {
     return send(to, `Application #${applicationId} received`, wrap(`
       <p>Dear ${firstName},</p>
-      <p>Your application for the <strong>${deviceName}</strong> (Reference #${applicationId}) has been received and is awaiting manager review.</p>
+      <p>Your indigent registration application (Reference #${applicationId}) has been received and is awaiting intake review.</p>
       <p>You can track the progress of your application by logging into the portal.</p>
     `));
 }
 
-async function sendApplicationApprovedByManager(to, firstName, deviceName, applicationId) {
-    return send(to, `Application #${applicationId} approved by manager`, wrap(`
+async function sendApplicationApprovedByManager(to, firstName, applicationId) {
+    return send(to, `Application #${applicationId} approved at intake`, wrap(`
       <p>Dear ${firstName},</p>
-      <p>Great news! Your application for the <strong>${deviceName}</strong> (Ref #${applicationId}) has been approved by your manager and forwarded to Finance for budget approval.</p>
-      <p>You will receive another notification once Finance completes their review.</p>
+      <p>Great news! Your application (Ref #${applicationId}) has been approved at intake and forwarded for means-test assessment.</p>
+      <p>You will receive another notification once the assessment is complete.</p>
     `));
 }
 
-async function sendApplicationFullyApproved(to, firstName, deviceName, applicationId) {
+async function sendApplicationFullyApproved(to, firstName, applicationId) {
     return send(to, `Application #${applicationId} fully approved`, wrap(`
       <p>Dear ${firstName},</p>
-      <p>Congratulations! Your application for the <strong>${deviceName}</strong> (Ref #${applicationId}) has been fully approved.</p>
-      <p>The administrator will now place the order with MTN and you will be notified when your device is on its way.</p>
+      <p>Congratulations! Your application (Ref #${applicationId}) has been fully approved.</p>
+      <p>You will be notified once your service enrollment is set up.</p>
     `));
 }
 
-async function sendApplicationRejected(to, firstName, deviceName, applicationId, reason) {
+async function sendApplicationRejected(to, firstName, applicationId, reason) {
     return send(to, `Application #${applicationId} decision`, wrap(`
       <p>Dear ${firstName},</p>
-      <p>We regret to inform you that your application for the <strong>${deviceName}</strong> (Ref #${applicationId}) was not approved.</p>
+      <p>We regret to inform you that your application (Ref #${applicationId}) was not approved.</p>
       <p><strong>Reason:</strong> ${reason}</p>
-      <p>Please contact your manager or department administrator if you have any questions.</p>
-    `));
-}
-
-async function sendOrderPlaced(to, firstName, deviceName, orderId) {
-    return send(to, `Your device order has been placed`, wrap(`
-      <p>Dear ${firstName},</p>
-      <p>Your order for the <strong>${deviceName}</strong> has been placed with MTN (Order #${orderId}).</p>
-      <p>You will receive a notification with tracking information once your device has been dispatched.</p>
+      <p>Please contact your local municipal office if you have any questions.</p>
     `));
 }
 
 async function sendOperationalUserWelcome(to, firstName, role, defaultPassword) {
-    return send(to, 'Your DOJCD Connect staff account', wrap(`
+    return send(to, 'Your IndigentConnect staff account', wrap(`
       <p>Dear ${firstName},</p>
-      <p>A staff account has been created for you on <strong>DOJCD Connect</strong>.</p>
+      <p>A staff account has been created for you on <strong>IndigentConnect</strong>.</p>
       <table style="border-collapse:collapse;width:100%;margin:16px 0;">
         <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;width:40%;">Email</td><td style="padding:8px;">${to}</td></tr>
         <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;">Temporary password</td><td style="padding:8px;font-family:monospace;">${defaultPassword}</td></tr>
@@ -143,7 +135,7 @@ async function sendOperationalUserWelcome(to, firstName, role, defaultPassword) 
 async function sendPasswordResetRequest(to, firstName, resetUrl, expiryMinutes = 60) {
     return sendCritical(to, 'Password reset request', wrap(`
       <p>Dear ${firstName},</p>
-      <p>We received a request to reset your DOJCD Connect password. Click the button below to set a new password:</p>
+      <p>We received a request to reset your IndigentConnect password. Click the button below to set a new password:</p>
       <div style="text-align:center;margin:24px 0;">
         <a href="${resetUrl}" style="background:#1a237e;color:#fff;padding:12px 24px;border-radius:4px;text-decoration:none;font-weight:bold;">Reset my password</a>
       </div>
@@ -155,46 +147,44 @@ async function sendPasswordResetRequest(to, firstName, resetUrl, expiryMinutes =
 async function sendPasswordChanged(to, firstName) {
     return send(to, 'Security alert — your password has been changed', wrap(`
       <p>Dear ${firstName},</p>
-      <p>Your DOJCD Connect password was changed successfully.</p>
+      <p>Your IndigentConnect password was changed successfully.</p>
       <p>If you did not make this change, please contact your administrator immediately and reset your password.</p>
     `));
 }
 
-async function sendSlaApproachingAlert(to, firstName, { applicationId, applicantName, deviceName, stageName, daysElapsed, slaDays, daysLeft }) {
+async function sendSlaApproachingAlert(to, firstName, { applicationId, applicantName, stageName, daysElapsed, slaDays, daysLeft }) {
     return send(to, `SLA Warning — Application #${applicationId} approaching deadline`, wrap(`
       <p>Dear ${firstName},</p>
       <p>This is an automated SLA warning for the following application currently awaiting your action:</p>
       <table style="border-collapse:collapse;width:100%;margin:16px 0;">
         <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;width:40%;">Application</td><td style="padding:8px;">#${applicationId} — ${applicantName}</td></tr>
-        <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;">Device</td><td style="padding:8px;">${deviceName}</td></tr>
         <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;">Current Stage</td><td style="padding:8px;">${stageName}</td></tr>
         <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;">Time Elapsed</td><td style="padding:8px;">${daysElapsed} of ${slaDays} days</td></tr>
         <tr><td style="padding:8px;background:#fff3cd;font-weight:bold;color:#856404;">Time Remaining</td><td style="padding:8px;background:#fff3cd;color:#856404;font-weight:bold;">${daysLeft} day(s) until SLA deadline</td></tr>
       </table>
       <p style="color:#856404;font-weight:bold;">⚠ Please action this application soon to avoid an SLA breach.</p>
-      <p>Log into the DOJCD Connect portal to review and approve or reject this application.</p>
+      <p>Log into the IndigentConnect portal to review and approve or reject this application.</p>
     `));
 }
 
-async function sendSlaBreachedAlert(to, firstName, { applicationId, applicantName, deviceName, stageName, daysElapsed, slaDays, daysOver }) {
+async function sendSlaBreachedAlert(to, firstName, { applicationId, applicantName, stageName, daysElapsed, slaDays, daysOver }) {
     return send(to, `SLA Breach — Application #${applicationId} is overdue`, wrap(`
       <p>Dear ${firstName},</p>
       <p>The following application has <strong style="color:#c62828;">exceeded its SLA deadline</strong> and requires immediate attention:</p>
       <table style="border-collapse:collapse;width:100%;margin:16px 0;">
         <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;width:40%;">Application</td><td style="padding:8px;">#${applicationId} — ${applicantName}</td></tr>
-        <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;">Device</td><td style="padding:8px;">${deviceName}</td></tr>
         <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;">Current Stage</td><td style="padding:8px;">${stageName}</td></tr>
         <tr><td style="padding:8px;background:#f5f5f5;font-weight:bold;">SLA Limit</td><td style="padding:8px;">${slaDays} day(s)</td></tr>
         <tr><td style="padding:8px;background:#ffebee;font-weight:bold;color:#c62828;">Days Overdue</td><td style="padding:8px;background:#ffebee;color:#c62828;font-weight:bold;">${daysOver} day(s) past deadline (${daysElapsed} days total)</td></tr>
       </table>
       <p style="color:#c62828;font-weight:bold;">🚨 This application is overdue. Immediate action is required.</p>
-      <p>Escalate this to your supervisor if you are unable to action it immediately. Log into the DOJCD Connect portal for details.</p>
+      <p>Escalate this to your supervisor if you are unable to action it immediately. Log into the IndigentConnect portal for details.</p>
     `));
 }
 
 module.exports = {
     send,
-    sendWelcomeClient,
+    sendWelcomeApplicant,
     sendSlaApproachingAlert,
     sendSlaBreachedAlert,
     sendProfileUnderReview,
@@ -202,7 +192,6 @@ module.exports = {
     sendApplicationApprovedByManager,
     sendApplicationFullyApproved,
     sendApplicationRejected,
-    sendOrderPlaced,
     sendOperationalUserWelcome,
     sendPasswordResetRequest,
     sendPasswordChanged,

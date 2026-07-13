@@ -6,9 +6,8 @@ const SLA = require('../config/slaConfig');
 // values are passed as bound parameters — those start at $1.
 
 function buildSlaCte() {
-    const mDays = parseInt(SLA.Pending.sla_days);
-    const fDays = parseInt(SLA.Pending_Finance.sla_days);
-    const oDays = parseInt(SLA.Approved.sla_days);
+    const iDays = parseInt(SLA.Pending.sla_days);
+    const aDays = parseInt(SLA.Pending_Assessment.sla_days);
     const warnPct = parseFloat(SLA.Pending.warning_threshold);   // e.g. 0.8
 
     return `
@@ -18,40 +17,26 @@ WITH stage_times AS (
         a.application_status,
         a.submission_date,
         a.last_updated,
-        a.client_user_id,
-        a.device_id,
+        a.applicant_id,
         CASE
             WHEN a.application_status = 'Pending'
                 THEN a.submission_date
-            WHEN a.application_status = 'Pending_Finance'
+            WHEN a.application_status = 'Pending_Assessment'
                 THEN (SELECT ap.approval_date FROM approval ap
                       WHERE ap.application_id = a.application_id
-                        AND ap.approval_stage = 'manager'
-                      ORDER BY ap.approval_date DESC LIMIT 1)
-            WHEN a.application_status = 'Approved'
-                THEN (SELECT ap.approval_date FROM approval ap
-                      WHERE ap.application_id = a.application_id
-                        AND ap.approval_stage = 'finance'
+                        AND ap.approval_stage = 'intake'
                       ORDER BY ap.approval_date DESC LIMIT 1)
         END                                       AS stage_entry_date,
         CASE
-            WHEN a.application_status = 'Pending'         THEN ${mDays}
-            WHEN a.application_status = 'Pending_Finance' THEN ${fDays}
-            WHEN a.application_status = 'Approved'        THEN ${oDays}
+            WHEN a.application_status = 'Pending'            THEN ${iDays}
+            WHEN a.application_status = 'Pending_Assessment' THEN ${aDays}
         END                                       AS sla_days,
         CASE
-            WHEN a.application_status = 'Pending'         THEN 'Manager Review'
-            WHEN a.application_status = 'Pending_Finance' THEN 'Finance Review'
-            WHEN a.application_status = 'Approved'        THEN 'Order Placement'
+            WHEN a.application_status = 'Pending'            THEN 'Intake Review'
+            WHEN a.application_status = 'Pending_Assessment' THEN 'Assessment Review'
         END                                       AS stage_name
     FROM application a
-    WHERE a.application_status IN ('Pending', 'Pending_Finance', 'Approved')
-      AND (
-          a.application_status <> 'Approved'
-          OR NOT EXISTS (
-              SELECT 1 FROM "order" o WHERE o.application_id = a.application_id
-          )
-      )
+    WHERE a.application_status IN ('Pending', 'Pending_Assessment')
 ),
 sla_calc AS (
     SELECT
@@ -135,11 +120,11 @@ async function getSlaApplications(filters = {}) {
         params.push(filters.application_status);
     }
     if (filters.region) {
-        clauses.push(`cu.region = $${idx++}`);
+        clauses.push(`a.region = $${idx++}`);
         params.push(filters.region);
     }
     if (filters.department_id) {
-        clauses.push(`cu.department_id = $${idx++}`);
+        clauses.push(`a.department_id = $${idx++}`);
         params.push(filters.department_id);
     }
 
@@ -161,19 +146,14 @@ async function getSlaApplications(filters = {}) {
                 sc.days_in_stage,
                 sc.sla_percent_used,
                 sc.sla_status,
-                cu.first_name         AS applicant_first_name,
-                cu.last_name          AS applicant_last_name,
-                cu.email              AS applicant_email,
-                cu.region             AS applicant_region,
-                cu.department_id,
-                cu.user_type          AS applicant_type,
-                cu.persal_id,
-                d.device_name,
-                d.plan_name,
-                d.monthly_cost
+                a.first_name         AS applicant_first_name,
+                a.last_name          AS applicant_last_name,
+                a.email              AS applicant_email,
+                a.region             AS applicant_region,
+                a.department_id,
+                a.id_number
             FROM sla_calc sc
-            JOIN client_user    cu ON sc.client_user_id = cu.client_user_id
-            JOIN device_catalog d  ON sc.device_id      = d.device_id
+            JOIN applicant a ON sc.applicant_id = a.applicant_id
             WHERE 1=1 ${where}
             ORDER BY sc.sla_percent_used DESC, sc.days_in_stage DESC
             LIMIT $${idx} OFFSET $${idx + 1}`,
@@ -183,7 +163,7 @@ async function getSlaApplications(filters = {}) {
             cte + `
             SELECT COUNT(*) AS total
             FROM sla_calc sc
-            JOIN client_user cu ON sc.client_user_id = cu.client_user_id
+            JOIN applicant a ON sc.applicant_id = a.applicant_id
             WHERE 1=1 ${where}`,
             params
         ),
@@ -195,10 +175,9 @@ async function getSlaApplications(filters = {}) {
         limit,
         offset,
         sla_config:   {
-            manager_days:  SLA.Pending.sla_days,
-            finance_days:  SLA.Pending_Finance.sla_days,
-            order_days:    SLA.Approved.sla_days,
-            warning_at:    `${SLA.Pending.warning_threshold * 100}%`,
+            intake_days:     SLA.Pending.sla_days,
+            assessment_days: SLA.Pending_Assessment.sla_days,
+            warning_at:      `${SLA.Pending.warning_threshold * 100}%`,
         },
     };
 }
@@ -214,12 +193,10 @@ async function getApplicationSlaDetail(applicationId) {
              a.submission_date,
              a.last_updated,
              a.rejection_reason,
-             cu.first_name, cu.last_name, cu.email,
-             cu.region, cu.department_id, cu.persal_id,
-             d.device_name, d.plan_name, d.monthly_cost
+             ap.first_name, ap.last_name, ap.email,
+             ap.region, ap.department_id, ap.id_number
          FROM application a
-         JOIN client_user    cu ON a.client_user_id = cu.client_user_id
-         JOIN device_catalog d  ON a.device_id      = d.device_id
+         JOIN applicant ap ON a.applicant_id = ap.applicant_id
          WHERE a.application_id = $1`,
         [applicationId]
     );
@@ -245,77 +222,50 @@ async function getApplicationSlaDetail(applicationId) {
         [applicationId]
     );
 
-    // Order info (if placed)
-    const orderResult = await db.query(
-        `SELECT order_id, order_status, order_date FROM "order" WHERE application_id = $1 LIMIT 1`,
-        [applicationId]
-    );
-
     const history      = historyResult.rows;
-    const order        = orderResult.rows[0] || null;
-    const managerEvent = history.find(h => h.approval_stage === 'manager');
-    const financeEvent = history.find(h => h.approval_stage === 'finance');
+    const intakeEvent      = history.find(h => h.approval_stage === 'intake');
+    const assessmentEvent  = history.find(h => h.approval_stage === 'assessment');
 
     // Build stage-by-stage SLA breakdown
     const stages = [];
 
-    // Stage 1: Manager Review
-    const managerStart = app.submission_date;
-    const managerEnd   = managerEvent?.approval_date || null;
-    const managerDays  = managerEnd
-        ? parseFloat(((new Date(managerEnd) - new Date(managerStart)) / 86400000).toFixed(1))
-        : parseFloat(((Date.now() - new Date(managerStart)) / 86400000).toFixed(1));
+    // Stage 1: Intake Review
+    const intakeStart = app.submission_date;
+    const intakeEnd   = intakeEvent?.approval_date || null;
+    const intakeDays  = intakeEnd
+        ? parseFloat(((new Date(intakeEnd) - new Date(intakeStart)) / 86400000).toFixed(1))
+        : parseFloat(((Date.now() - new Date(intakeStart)) / 86400000).toFixed(1));
 
     stages.push({
-        stage:        'Manager Review',
-        status:       managerEvent ? managerEvent.approval_status : 'Pending',
-        started_at:   managerStart,
-        completed_at: managerEnd,
-        days_taken:   managerDays,
+        stage:        'Intake Review',
+        status:       intakeEvent ? intakeEvent.approval_status : 'Pending',
+        started_at:   intakeStart,
+        completed_at: intakeEnd,
+        days_taken:   intakeDays,
         sla_days:     SLA.Pending.sla_days,
-        sla_status:   slaStatus(managerDays, SLA.Pending.sla_days, SLA.Pending.warning_threshold, !!managerEnd),
-        approver:     managerEvent ? `${managerEvent.approver_first_name} ${managerEvent.approver_last_name}` : null,
-        notes:        managerEvent?.notes || null,
+        sla_status:   slaStatus(intakeDays, SLA.Pending.sla_days, SLA.Pending.warning_threshold, !!intakeEnd),
+        approver:     intakeEvent ? `${intakeEvent.approver_first_name} ${intakeEvent.approver_last_name}` : null,
+        notes:        intakeEvent?.notes || null,
     });
 
-    // Stage 2: Finance Review (only if it reached this stage)
-    if (managerEvent?.approval_status === 'Approved') {
-        const financeStart = managerEvent.approval_date;
-        const financeEnd   = financeEvent?.approval_date || null;
-        const financeDays  = financeEnd
-            ? parseFloat(((new Date(financeEnd) - new Date(financeStart)) / 86400000).toFixed(1))
-            : parseFloat(((Date.now() - new Date(financeStart)) / 86400000).toFixed(1));
+    // Stage 2: Assessment Review (only if it reached this stage)
+    if (intakeEvent?.approval_status === 'Approved') {
+        const assessmentStart = intakeEvent.approval_date;
+        const assessmentEnd   = assessmentEvent?.approval_date || null;
+        const assessmentDays  = assessmentEnd
+            ? parseFloat(((new Date(assessmentEnd) - new Date(assessmentStart)) / 86400000).toFixed(1))
+            : parseFloat(((Date.now() - new Date(assessmentStart)) / 86400000).toFixed(1));
 
         stages.push({
-            stage:        'Finance Review',
-            status:       financeEvent ? financeEvent.approval_status : 'Pending',
-            started_at:   financeStart,
-            completed_at: financeEnd,
-            days_taken:   financeDays,
-            sla_days:     SLA.Pending_Finance.sla_days,
-            sla_status:   slaStatus(financeDays, SLA.Pending_Finance.sla_days, SLA.Pending_Finance.warning_threshold, !!financeEnd),
-            approver:     financeEvent ? `${financeEvent.approver_first_name} ${financeEvent.approver_last_name}` : null,
-            notes:        financeEvent?.notes || null,
-        });
-    }
-
-    // Stage 3: Order Placement (only if fully approved)
-    if (financeEvent?.approval_status === 'Approved') {
-        const orderStart = financeEvent.approval_date;
-        const orderEnd   = order?.order_date || null;
-        const orderDays  = orderEnd
-            ? parseFloat(((new Date(orderEnd) - new Date(orderStart)) / 86400000).toFixed(1))
-            : parseFloat(((Date.now() - new Date(orderStart)) / 86400000).toFixed(1));
-
-        stages.push({
-            stage:        'Order Placement',
-            status:       order ? order.order_status : 'Awaiting',
-            started_at:   orderStart,
-            completed_at: orderEnd,
-            days_taken:   orderDays,
-            sla_days:     SLA.Approved.sla_days,
-            sla_status:   slaStatus(orderDays, SLA.Approved.sla_days, SLA.Approved.warning_threshold, !!order),
-            order_id:     order?.order_id || null,
+            stage:        'Assessment Review',
+            status:       assessmentEvent ? assessmentEvent.approval_status : 'Pending',
+            started_at:   assessmentStart,
+            completed_at: assessmentEnd,
+            days_taken:   assessmentDays,
+            sla_days:     SLA.Pending_Assessment.sla_days,
+            sla_status:   slaStatus(assessmentDays, SLA.Pending_Assessment.sla_days, SLA.Pending_Assessment.warning_threshold, !!assessmentEnd),
+            approver:     assessmentEvent ? `${assessmentEvent.approver_first_name} ${assessmentEvent.approver_last_name}` : null,
+            notes:        assessmentEvent?.notes || null,
         });
     }
 
@@ -323,7 +273,7 @@ async function getApplicationSlaDetail(applicationId) {
         ((Date.now() - new Date(app.submission_date)) / 86400000).toFixed(1)
     );
 
-    return { application: app, stages, total_days: totalDays, order };
+    return { application: app, stages, total_days: totalDays };
 }
 
 function slaStatus(days, sla_days, warning_threshold, isCompleted) {

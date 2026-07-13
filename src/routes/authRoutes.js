@@ -20,10 +20,10 @@ const upload = multer({
 });
 
 const completeProfileUpload = upload.fields([
-    { name: 'invoice_file',       maxCount: 1 },
     { name: 'id_document',        maxCount: 1 },
-    { name: 'payslip_document',   maxCount: 1 },
+    { name: 'income_document',    maxCount: 1 },
     { name: 'residence_document', maxCount: 1 },
+    { name: 'affidavit_document', maxCount: 1 },
 ]);
 
 // ── Public ────────────────────────────────────────────────────────────────────
@@ -31,7 +31,7 @@ router.get('/test', (req, res) => res.status(200).json({ success: true, message:
 
 router.post('/register',   (req, res) => authController.register(req, res));
 router.post('/login',      (req, res) => authController.login(req, res));
-router.post('/login-client',      (req, res) => authController.loginClient(req, res));
+router.post('/login-applicant',   (req, res) => authController.loginApplicant(req, res));
 router.post('/login-operational', (req, res) => authController.loginOperational(req, res));
 
 // Refresh access token — authenticated by the refresh token itself (no Bearer header needed)
@@ -43,11 +43,11 @@ router.post('/reset-password',  (req, res) => authController.resetPassword(req, 
 
 // ── Requires valid access token ───────────────────────────────────────────────
 
-// Complete profile — the registered client uses the token returned by /register
+// Complete profile — the registered applicant uses the token returned by /register
 router.post(
-    '/complete-profile/:clientUserId',
+    '/complete-profile/:applicantId',
     authenticate,
-    requireRoles('Client'),
+    requireRoles('Applicant'),
     (req, res, next) => {
         completeProfileUpload(req, res, (err) => {
             if (err) return res.status(400).json({ success: false, message: err.message });

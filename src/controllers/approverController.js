@@ -2,8 +2,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Handles all approver-facing HTTP requests.
 // Routes are protected by authenticate middleware.
-// Role guards ensure Managers only touch Pending apps,
-// Finance users only touch Pending_Finance apps.
+// Role guards ensure Intake Clerks only touch Pending apps,
+// Assessment Officers only touch Pending_Assessment apps.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const approverService = require('../services/approverService');
@@ -28,14 +28,14 @@ function fail(res, message, status = 400) {
 
 class ApproverController {
 
-    // ── MANAGER (Approver 1) ──────────────────────────────────────────────────
+    // ── INTAKE CLERK (Approver 1) ─────────────────────────────────────────────
 
     /**
-     * GET /api/approver/manager/queue
-     * Returns all Pending applications waiting for manager review.
+     * GET /api/approver/intake/queue
+     * Returns all Pending applications waiting for intake review.
      * Query params: region, department_id, date_from, date_to, limit, offset
      */
-    async getManagerQueue(req, res) {
+    async getIntakeQueue(req, res) {
         try {
             const filters = {
                 region:        req.query.region,
@@ -46,36 +46,36 @@ class ApproverController {
                 offset:        req.query.offset,
             };
 
-            // Scope to the Manager's own department unless they have global access
-            if (req.user.role === 'Manager' && req.user.departmentId && !req.user.hasGlobalAccess) {
+            // Scope to the Intake Clerk's own department unless they have global access
+            if (req.user.role === 'Intake_Clerk' && req.user.departmentId && !req.user.hasGlobalAccess) {
                 filters.department_id = req.user.departmentId;
             }
 
-            const result = await approverService.getManagerQueue(filters);
+            const result = await approverService.getIntakeQueue(filters);
 
             const message = result.total === 0
                 ? 'No applications are currently waiting for your review.'
-                : `${result.total} application(s) waiting for manager review.`;
+                : `${result.total} application(s) waiting for intake review.`;
 
             return ok(res, message, result);
         } catch (error) {
-            console.error('getManagerQueue error:', error);
+            console.error('getIntakeQueue error:', error);
             return fail(res, error.message, 500);
         }
     }
 
     /**
-     * GET /api/approver/manager/stats
-     * Dashboard stats for the Manager: queue count, approved/rejected totals, avg days.
+     * GET /api/approver/intake/stats
+     * Dashboard stats for the Intake Clerk: queue count, approved/rejected totals, avg days.
      */
-    async getManagerStats(req, res) {
+    async getIntakeStats(req, res) {
         try {
             // req.user is set by authenticate middleware.
             // If auth is disabled/stashed, fall back to a query param for testing.
             const userId = req.user?.userId || parseInt(req.query.user_id);
             if (!userId) return fail(res, 'User ID could not be determined. Ensure you are logged in.', 401);
-            const stats = await approverService.getApproverStats(userId, 'Manager');
-            return ok(res, 'Manager statistics retrieved.', {stats});
+            const stats = await approverService.getApproverStats(userId, 'Intake_Clerk');
+            return ok(res, 'Intake statistics retrieved.', {stats});
         } catch (error) {
             return fail(res, error.message, 500);
         }
@@ -83,7 +83,7 @@ class ApproverController {
 
     /**
      * GET /api/approver/applications/:id
-     * Full application detail — used by both Manager and Finance.
+     * Full application detail — used by both Intake Clerk and Assessment Officer.
      */
     async getApplicationDetail(req, res) {
         try {
@@ -108,19 +108,19 @@ class ApproverController {
     }
 
     /**
-     * POST /api/approver/manager/applications/:id/approve
-     * Manager approves → Pending_Finance
+     * POST /api/approver/intake/applications/:id/approve
+     * Intake Clerk approves → Pending_Assessment
      * Body: { notes: "optional notes" }
      */
-    async managerApprove(req, res) {
+    async intakeApprove(req, res) {
         try {
             const applicationId = parseInt(req.params.id);
-            const managerId = req.user?.userId || parseInt(req.query.user_id);
+            const intakeClerkId = req.user?.userId || parseInt(req.query.user_id);
             const {notes} = req.body;
 
             if (!applicationId) return fail(res, 'Application ID is required.');
 
-            const result = await approverService.managerApprove(applicationId, managerId, notes);
+            const result = await approverService.intakeApprove(applicationId, intakeClerkId, notes);
 
             if (result.success) return ok(res, result.message, {
                 application_id: result.application_id,
@@ -132,26 +132,26 @@ class ApproverController {
             return fail(res, result.message, isConflict ? 409 : 422);
 
         } catch (error) {
-            console.error('managerApprove controller error:', error);
+            console.error('intakeApprove controller error:', error);
             return fail(res, 'Something went wrong. Please try again.', 500);
         }
     }
 
     /**
-     * POST /api/approver/manager/applications/:id/reject
-     * Manager rejects → Rejected
+     * POST /api/approver/intake/applications/:id/reject
+     * Intake Clerk rejects → Rejected
      * Body: { rejection_reason: "reason" }  ← REQUIRED
      */
-    async managerReject(req, res) {
+    async intakeReject(req, res) {
         try {
             const applicationId = parseInt(req.params.id);
-            const managerId = req.user?.userId || parseInt(req.query.user_id);
+            const intakeClerkId = req.user?.userId || parseInt(req.query.user_id);
             const {rejection_reason} = req.body;
 
             if (!applicationId) return fail(res, 'Application ID is required.');
             if (!rejection_reason?.trim()) return fail(res, 'A rejection reason is required.');
 
-            const result = await approverService.managerReject(applicationId, managerId, rejection_reason);
+            const result = await approverService.intakeReject(applicationId, intakeClerkId, rejection_reason);
 
             if (result.success) return ok(res, result.message, {
                 application_id: result.application_id,
@@ -162,18 +162,18 @@ class ApproverController {
             return fail(res, result.message, isConflict ? 409 : 422);
 
         } catch (error) {
-            console.error('managerReject controller error:', error);
+            console.error('intakeReject controller error:', error);
             return fail(res, 'Something went wrong. Please try again.', 500);
         }
     }
 
-    // ── FINANCE (Approver 2) ──────────────────────────────────────────────────
+    // ── ASSESSMENT OFFICER (Approver 2) ───────────────────────────────────────
 
     /**
-     * GET /api/approver/finance/queue
-     * Returns all Pending_Finance applications waiting for finance review.
+     * GET /api/approver/assessment/queue
+     * Returns all Pending_Assessment applications waiting for assessment review.
      */
-    async getFinanceQueue(req, res) {
+    async getAssessmentQueue(req, res) {
         try {
             const filters = {
                 region:        req.query.region,
@@ -184,53 +184,53 @@ class ApproverController {
                 offset:        req.query.offset,
             };
 
-            // Scope to the Finance user's own department unless they have global access
-            if (req.user.role === 'Finance' && req.user.departmentId && !req.user.hasGlobalAccess) {
+            // Scope to the Assessment Officer's own department unless they have global access
+            if (req.user.role === 'Assessment_Officer' && req.user.departmentId && !req.user.hasGlobalAccess) {
                 filters.department_id = req.user.departmentId;
             }
 
-            const result = await approverService.getFinanceQueue(filters);
+            const result = await approverService.getAssessmentQueue(filters);
 
             const message = result.total === 0
-                ? 'No applications are currently awaiting financial review.'
-                : `${result.total} application(s) awaiting financial review.`;
+                ? 'No applications are currently awaiting assessment review.'
+                : `${result.total} application(s) awaiting assessment review.`;
 
             return ok(res, message, result);
         } catch (error) {
-            console.error('getFinanceQueue error:', error);
+            console.error('getAssessmentQueue error:', error);
             return fail(res, error.message, 500);
         }
     }
 
     /**
-     * GET /api/approver/finance/stats
-     * Dashboard stats for Finance approver.
+     * GET /api/approver/assessment/stats
+     * Dashboard stats for Assessment Officer.
      */
-    async getFinanceStats(req, res) {
+    async getAssessmentStats(req, res) {
         try {
             const userId = req.user?.userId || parseInt(req.query.user_id);
             if (!userId) return fail(res, 'User ID could not be determined. Ensure you are logged in.', 401);
-            const stats = await approverService.getApproverStats(userId, 'Finance');
-            return ok(res, 'Finance statistics retrieved.', {stats});
+            const stats = await approverService.getApproverStats(userId, 'Assessment_Officer');
+            return ok(res, 'Assessment statistics retrieved.', {stats});
         } catch (error) {
             return fail(res, error.message, 500);
         }
     }
 
     /**
-     * POST /api/approver/finance/applications/:id/approve
-     * Finance approves → Approved (fully approved, Admin notified)
-     * Body: { notes: "budget code XYZ, Q2 approved" }
+     * POST /api/approver/assessment/applications/:id/approve
+     * Assessment Officer approves → Approved (fully approved, Admin notified)
+     * Body: { notes: "means-test notes" }
      */
-    async financeApprove(req, res) {
+    async assessmentApprove(req, res) {
         try {
             const applicationId = parseInt(req.params.id);
-            const financeUserId = req.user?.userId || parseInt(req.query.user_id);
+            const assessmentOfficerId = req.user?.userId || parseInt(req.query.user_id);
             const {notes} = req.body;
 
             if (!applicationId) return fail(res, 'Application ID is required.');
 
-            const result = await approverService.financeApprove(applicationId, financeUserId, notes);
+            const result = await approverService.assessmentApprove(applicationId, assessmentOfficerId, notes);
 
             if (result.success) return ok(res, result.message, {
                 application_id: result.application_id,
@@ -241,26 +241,26 @@ class ApproverController {
             return fail(res, result.message, isConflict ? 409 : 422);
 
         } catch (error) {
-            console.error('financeApprove controller error:', error);
+            console.error('assessmentApprove controller error:', error);
             return fail(res, 'Something went wrong. Please try again.', 500);
         }
     }
 
     /**
-     * POST /api/approver/finance/applications/:id/reject
-     * Finance rejects → Rejected
+     * POST /api/approver/assessment/applications/:id/reject
+     * Assessment Officer rejects → Rejected
      * Body: { rejection_reason: "reason" }  ← REQUIRED
      */
-    async financeReject(req, res) {
+    async assessmentReject(req, res) {
         try {
             const applicationId = parseInt(req.params.id);
-            const financeUserId = req.user?.userId || parseInt(req.query.user_id);
+            const assessmentOfficerId = req.user?.userId || parseInt(req.query.user_id);
             const {rejection_reason} = req.body;
 
             if (!applicationId) return fail(res, 'Application ID is required.');
             if (!rejection_reason?.trim()) return fail(res, 'A rejection reason is required.');
 
-            const result = await approverService.financeReject(applicationId, financeUserId, rejection_reason);
+            const result = await approverService.assessmentReject(applicationId, assessmentOfficerId, rejection_reason);
 
             if (result.success) return ok(res, result.message, {
                 application_id: result.application_id,
@@ -271,83 +271,83 @@ class ApproverController {
             return fail(res, result.message, isConflict ? 409 : 422);
 
         } catch (error) {
-            console.error('financeReject controller error:', error);
+            console.error('assessmentReject controller error:', error);
             return fail(res, 'Something went wrong. Please try again.', 500);
         }
     }
     // ── BULK ACTIONS ──────────────────────────────────────────────────────────
 
-    async bulkManagerApprove(req, res) {
+    async bulkIntakeApprove(req, res) {
         try {
-            const managerId      = req.user?.userId;
+            const intakeClerkId  = req.user?.userId;
             const { application_ids, notes } = req.body;
             if (!Array.isArray(application_ids) || application_ids.length === 0)
                 return fail(res, 'application_ids must be a non-empty array.');
             if (application_ids.length > 100)
                 return fail(res, 'Maximum 100 applications per bulk action.');
-            const result = await approverService.bulkManagerApprove(application_ids.map(Number), managerId, notes);
+            const result = await approverService.bulkIntakeApprove(application_ids.map(Number), intakeClerkId, notes);
             return ok(res, `Bulk approve complete: ${result.succeeded}/${result.total} succeeded.`, result);
         } catch (err) { return fail(res, err.message, 500); }
     }
 
-    async bulkManagerReject(req, res) {
+    async bulkIntakeReject(req, res) {
         try {
-            const managerId      = req.user?.userId;
+            const intakeClerkId  = req.user?.userId;
             const { application_ids, rejection_reason } = req.body;
             if (!Array.isArray(application_ids) || application_ids.length === 0)
                 return fail(res, 'application_ids must be a non-empty array.');
             if (!rejection_reason?.trim()) return fail(res, 'rejection_reason is required.');
             if (application_ids.length > 100)
                 return fail(res, 'Maximum 100 applications per bulk action.');
-            const result = await approverService.bulkManagerReject(application_ids.map(Number), managerId, rejection_reason);
+            const result = await approverService.bulkIntakeReject(application_ids.map(Number), intakeClerkId, rejection_reason);
             return ok(res, `Bulk reject complete: ${result.succeeded}/${result.total} succeeded.`, result);
         } catch (err) { return fail(res, err.message, 500); }
     }
 
-    async bulkFinanceApprove(req, res) {
+    async bulkAssessmentApprove(req, res) {
         try {
-            const financeUserId  = req.user?.userId;
+            const assessmentOfficerId  = req.user?.userId;
             const { application_ids, notes } = req.body;
             if (!Array.isArray(application_ids) || application_ids.length === 0)
                 return fail(res, 'application_ids must be a non-empty array.');
             if (application_ids.length > 100)
                 return fail(res, 'Maximum 100 applications per bulk action.');
-            const result = await approverService.bulkFinanceApprove(application_ids.map(Number), financeUserId, notes);
+            const result = await approverService.bulkAssessmentApprove(application_ids.map(Number), assessmentOfficerId, notes);
             return ok(res, `Bulk approve complete: ${result.succeeded}/${result.total} succeeded.`, result);
         } catch (err) { return fail(res, err.message, 500); }
     }
 
-    async bulkFinanceReject(req, res) {
+    async bulkAssessmentReject(req, res) {
         try {
-            const financeUserId  = req.user?.userId;
+            const assessmentOfficerId  = req.user?.userId;
             const { application_ids, rejection_reason } = req.body;
             if (!Array.isArray(application_ids) || application_ids.length === 0)
                 return fail(res, 'application_ids must be a non-empty array.');
             if (!rejection_reason?.trim()) return fail(res, 'rejection_reason is required.');
             if (application_ids.length > 100)
                 return fail(res, 'Maximum 100 applications per bulk action.');
-            const result = await approverService.bulkFinanceReject(application_ids.map(Number), financeUserId, rejection_reason);
+            const result = await approverService.bulkAssessmentReject(application_ids.map(Number), assessmentOfficerId, rejection_reason);
             return ok(res, `Bulk reject complete: ${result.succeeded}/${result.total} succeeded.`, result);
         } catch (err) { return fail(res, err.message, 500); }
     }
 
     /**
-     * GET /api/approver/my-clients
-     * All client users in the caller's department.
-     * Used by Manager and Finance to see who they are responsible for.
+     * GET /api/approver/my-applicants
+     * All applicants in the caller's department.
+     * Used by Intake Clerk and Assessment Officer to see who they are responsible for.
      */
-    async getMyClients(req, res) {
+    async getMyApplicants(req, res) {
         try {
             const { departmentId } = req.user;
             if (!departmentId) {
                 return fail(res, 'Your account has no department assigned. Contact an Admin.', 403);
             }
-            const result = await approverService.getClientsByDepartment(departmentId, {
+            const result = await approverService.getApplicantsByDepartment(departmentId, {
                 registration_status: req.query.registration_status,
                 limit:  req.query.limit,
                 offset: req.query.offset,
             });
-            return ok(res, `${result.total} client(s) found in your department.`, result);
+            return ok(res, `${result.total} applicant(s) found in your department.`, result);
         } catch (error) {
             return fail(res, error.message, 500);
         }

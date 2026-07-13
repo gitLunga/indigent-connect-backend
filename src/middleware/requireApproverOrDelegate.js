@@ -1,11 +1,12 @@
 const delegationService = require('../services/delegationService');
 
-// Grants access if the user has Manager/Approver role OR has an active delegation
-// from a Manager for today's date. Attaches req.user.actingForDelegatorId if delegated.
-module.exports = async function requireManagerOrDelegate(req, res, next) {
+// Grants access if the user has an approval-chain role OR has an active
+// delegation from an approver for today's date. Attaches
+// req.user.actingForDelegatorId if delegated.
+module.exports = async function requireApproverOrDelegate(req, res, next) {
     const { role } = req.user;
 
-    if (role === 'Manager' || role === 'Approver' || role === 'Admin') {
+    if (['Intake_Clerk', 'Assessment_Officer', 'Supervisor', 'Admin'].includes(role)) {
         return next();
     }
 
@@ -19,7 +20,7 @@ module.exports = async function requireManagerOrDelegate(req, res, next) {
 
     return res.status(403).json({
         success: false,
-        message: 'Access denied. Manager role or active delegation required.',
+        message: 'Access denied. Approver role or active delegation required.',
         data:    null,
     });
 };

@@ -9,8 +9,8 @@ router.use(authenticate);
 router.use(requireRoles('Admin'));
 
 // ── Users ─────────────────────────────────────────────────────────────────────
-router.get('/all-users',     (req, res) => adminController.getAllUsers(req, res));
-router.get('/client-users',  (req, res) => adminController.getAllClientUsers(req, res));
+router.get('/all-users',   (req, res) => adminController.getAllUsers(req, res));
+router.get('/applicants',  (req, res) => adminController.getAllApplicants(req, res));
 
 // ── Statistics & Analytics ────────────────────────────────────────────────────
 router.get('/statistics',              (req, res) => adminController.getStatistics(req, res));
@@ -23,20 +23,17 @@ router.get('/dashboard',               (req, res) => adminController.getDashboar
 router.get('/search',                  (req, res) => adminController.searchUsers(req, res));
 
 // ── Documents ─────────────────────────────────────────────────────────────────
-router.get('/client-users/:id/documents',    (req, res) => adminController.getAllUserDocuments(req, res));
-router.get('/client-users/:id/invoice',      (req, res) => adminController.downloadInvoice(req, res));
-router.get('/client-users/:id/invoice/view', (req, res) => adminController.viewInvoice(req, res));
-router.get('/client-users/:id/invoice/info', (req, res) => adminController.getInvoiceInfo(req, res));
+router.get('/applicants/:id/documents',    (req, res) => adminController.getAllUserDocuments(req, res));
 
 router.get('/documents/:id/download',    (req, res) => adminController.downloadDocument(req, res));
 router.get('/documents/:id/view',        (req, res) => adminController.viewDocument(req, res));
 router.patch('/documents/:id/status',    (req, res) => adminController.updateDocumentStatus(req, res));
 
-// ── Client user management ────────────────────────────────────────────────────
-router.get('/client-users/:id',          (req, res) => adminController.getClientUserById(req, res));
-router.put('/client-users/:id',          (req, res) => adminController.updateClientUser(req, res));
-router.delete('/client-users/:id',       (req, res) => adminController.deleteClientUser(req, res));
-router.patch('/client-users/:id/status', (req, res) => adminController.updateUserStatus(req, res));
+// ── Applicant management ──────────────────────────────────────────────────────
+router.get('/applicants/:id',          (req, res) => adminController.getApplicantById(req, res));
+router.put('/applicants/:id',          (req, res) => adminController.updateApplicant(req, res));
+router.delete('/applicants/:id',       (req, res) => adminController.deleteApplicant(req, res));
+router.patch('/applicants/:id/status', (req, res) => adminController.updateUserStatus(req, res));
 
 // ── Operational user management ───────────────────────────────────────────────
 router.get('/operational-users',         (req, res) => adminController.getAllOperationalUsers(req, res));

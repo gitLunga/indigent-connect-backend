@@ -26,11 +26,11 @@ class ApplicationService {
 
     // ─── ELIGIBILITY ──────────────────────────────────────────────────────────
 
-    async checkUserEligibility(clientUserId) {
+    async checkUserEligibility(applicantId) {
         try {
             const result = await db.query(
-                `SELECT registration_status FROM client_user WHERE client_user_id = $1`,
-                [clientUserId]
+                `SELECT registration_status FROM applicant WHERE applicant_id = $1`,
+                [applicantId]
             );
 
             if (result.rows.length === 0) {
@@ -59,129 +59,90 @@ class ApplicationService {
         }
     }
 
-    // ─── DEVICES ──────────────────────────────────────────────────────────────
-
-    async getAvailableDevices() {
-        try {
-            const result = await db.query(`
-                SELECT device_id, device_name, model, manufacturer,
-                       plan_name, plan_details, monthly_cost,
-                       contract_duration_months, status, stock_quantity
-                FROM device_catalog
-                WHERE status = 'active'
-                ORDER BY monthly_cost
-            `);
-            return result.rows;
-        } catch (error) {
-            throw new Error(friendlyError(error, 'fetching active devices'));
-        }
-    }
-
-    async getDeviceById(deviceId) {
-        try {
-            const result = await db.query(
-                `SELECT * FROM device_catalog WHERE device_id = $1 AND status = 'active'`,
-                [deviceId]
-            );
-
-            if (result.rows.length === 0) {
-                throw new Error('The selected device is no longer active. Please choose a different device.');
-            }
-
-            return result.rows[0];
-        } catch (error) {
-            if (error.message.includes('no longer active')) throw error;
-            throw new Error(friendlyError(error, 'fetching device details'));
-        }
-    }
-
     // ─── SUBMIT APPLICATION ───────────────────────────────────────────────────
 
-    async submitApplication(clientUserId, deviceId) {
+    async submitApplication(applicantId) {
         const client = await db.connect();
 
         try {
             await client.query('BEGIN');
 
             // 1. Check user eligibility
-            const eligibility = await this.checkUserEligibility(clientUserId);
+            const eligibility = await this.checkUserEligibility(applicantId);
             if (!eligibility.eligible) {
                 throw new Error(eligibility.reason);
             }
 
-            // 2. Check device availability
-            const device = await this.getDeviceById(deviceId);
-
-            // 3. Check for existing pending application for same device
+            // 2. Check for an existing pending application
             const existingApp = await client.query(`
                 SELECT application_id FROM application
-                WHERE client_user_id = $1 AND device_id = $2 AND application_status = 'Pending'
-            `, [clientUserId, deviceId]);
+                WHERE applicant_id = $1 AND application_status = 'Pending'
+            `, [applicantId]);
 
             if (existingApp.rows.length > 0) {
-                throw new Error(`You already have a pending application for the ${device.device_name}. Please wait for it to be reviewed before applying again.`);
+                throw new Error(`You already have a pending application. Please wait for it to be reviewed before applying again.`);
             }
 
-            // 4. Get client email for notification
-            const clientRow = await client.query(
-                `SELECT email, first_name FROM client_user WHERE client_user_id = $1`, [clientUserId]
+            // 3. Get applicant email for notification
+            const applicantRow = await client.query(
+                `SELECT email, first_name FROM applicant WHERE applicant_id = $1`, [applicantId]
             );
-            const clientEmail     = clientRow.rows[0]?.email;
-            const clientFirstName = clientRow.rows[0]?.first_name;
+            const applicantEmail     = applicantRow.rows[0]?.email;
+            const applicantFirstName = applicantRow.rows[0]?.first_name;
 
-            // 5. Insert application
+            // 4. Insert application
             const result = await client.query(`
                 INSERT INTO application (
-                    client_user_id, device_id, application_status,
+                    applicant_id, application_status,
                     submission_date, last_updated
-                ) VALUES ($1, $2, 'Pending', NOW(), NOW())
+                ) VALUES ($1, 'Pending', NOW(), NOW())
                     RETURNING *
-            `, [clientUserId, deviceId]);
+            `, [applicantId]);
 
             const application = result.rows[0];
             const applicationId = application.application_id;
 
             // 5. Audit
             await auditService.log(client, {
-                actorId:    clientUserId,
-                actorType:  'Client',
+                actorId:    applicantId,
+                actorType:  'Applicant',
                 action:     'APPLICATION_SUBMITTED',
                 entityType: 'application',
                 entityId:   applicationId,
-                newValue:   { device_id: deviceId, status: 'Pending' },
+                newValue:   { status: 'Pending' },
             });
 
-            // 6. Notify the client
+            // 6. Notify the applicant
             await NotificationService.createNotification(
-                clientUserId,
-                'Client',
+                applicantId,
+                'Applicant',
                 'Application Submitted',
-                `Your application for the ${device.device_name} (${device.plan_name}) has been submitted successfully. We will review it and get back to you soon.`
+                `Your indigent registration application has been submitted successfully. We will review it and get back to you soon.`
             );
 
-            // 7. Notify Managers (Approver 1) — they review first
-            const managersResult = await client.query(`
+            // 7. Notify Intake Clerks (Approver 1) — they review first
+            const intakeUsersResult = await client.query(`
                 SELECT op_user_id FROM operational_user
-                WHERE user_role IN ('Manager', 'Admin')
+                WHERE user_role IN ('Intake_Clerk', 'Admin')
             `);
 
-            for (const mgr of managersResult.rows) {
+            for (const iu of intakeUsersResult.rows) {
                 await NotificationService.createNotification(
-                    mgr.op_user_id,
+                    iu.op_user_id,
                     'Operational',
-                    'New Application Awaiting Manager Review',
-                    `Application #${applicationId} for ${device.device_name} (${device.plan_name}) has been submitted and is awaiting manager review.`
+                    'New Application Awaiting Intake Review',
+                    `Application #${applicationId} has been submitted and is awaiting intake review.`
                 );
             }
 
             await client.query('COMMIT');
 
-            emailService.sendApplicationSubmitted(clientEmail, clientFirstName, device.device_name, applicationId).catch(() => {});
+            emailService.sendApplicationSubmitted(applicantEmail, applicantFirstName, applicationId).catch(() => {});
 
             return {
                 success: true,
                 application,
-                message: `Your application for the ${device.device_name} has been submitted successfully! We will review it and notify you of the outcome.`
+                message: `Your application has been submitted successfully! We will review it and notify you of the outcome.`
             };
 
         } catch (error) {
@@ -200,20 +161,16 @@ class ApplicationService {
 
     // ─── GET USER APPLICATIONS ────────────────────────────────────────────────
 
-    async getUserApplications(clientUserId) {
+    async getUserApplications(applicantId) {
         try {
             const result = await db.query(`
                 SELECT
                     a.application_id, a.application_status,
-                    a.submission_date, a.last_updated, a.rejection_reason,
-                    d.device_name, d.model, d.manufacturer,
-                    d.plan_name, d.plan_details, d.monthly_cost,
-                    d.contract_duration_months
+                    a.submission_date, a.last_updated, a.rejection_reason
                 FROM application a
-                         JOIN device_catalog d ON a.device_id = d.device_id
-                WHERE a.client_user_id = $1
+                WHERE a.applicant_id = $1
                 ORDER BY a.submission_date DESC
-            `, [clientUserId]);
+            `, [applicantId]);
 
             return result.rows;
         } catch (error) {
@@ -223,7 +180,7 @@ class ApplicationService {
 
     // ─── CANCEL APPLICATION ───────────────────────────────────────────────────
 
-    async cancelApplication(applicationId, clientUserId) {
+    async cancelApplication(applicationId, applicantId) {
         const client = await db.connect();
 
         try {
@@ -231,8 +188,8 @@ class ApplicationService {
 
             const checkResult = await client.query(`
                 SELECT application_status FROM application
-                WHERE application_id = $1 AND client_user_id = $2
-            `, [applicationId, clientUserId]);
+                WHERE application_id = $1 AND applicant_id = $2
+            `, [applicationId, applicantId]);
 
             if (checkResult.rows.length === 0) {
                 throw new Error('Application not found or you do not have permission to cancel it.');
@@ -257,8 +214,8 @@ class ApplicationService {
             `, [applicationId]);
 
             await auditService.log(client, {
-                actorId:    clientUserId,
-                actorType:  'Client',
+                actorId:    applicantId,
+                actorType:  'Applicant',
                 action:     'APPLICATION_CANCELLED',
                 entityType: 'application',
                 entityId:   applicationId,
@@ -267,15 +224,15 @@ class ApplicationService {
             });
 
             await NotificationService.createNotification(
-                clientUserId,
-                'Client',
+                applicantId,
+                'Applicant',
                 'Application Cancelled',
                 `Your application #${applicationId} has been cancelled successfully.`
             );
 
             const staffResult = await client.query(`
                 SELECT op_user_id FROM operational_user
-                WHERE user_role IN ('Manager', 'Admin')
+                WHERE user_role IN ('Intake_Clerk', 'Admin')
             `);
 
             for (const staff of staffResult.rows) {
@@ -311,19 +268,16 @@ class ApplicationService {
 
     // ─── GET APPLICATION DETAILS ──────────────────────────────────────────────
 
-    async getApplicationDetails(applicationId, clientUserId) {
+    async getApplicationDetails(applicationId, applicantId) {
         try {
             const result = await db.query(`
                 SELECT
-                    a.*, d.device_name, d.model, d.manufacturer,
-                    d.plan_name, d.plan_details, d.monthly_cost,
-                    d.contract_duration_months, cu.first_name, cu.last_name,
-                    cu.email, cu.phone_number, cu.region, cu.persal_id
+                    a.*, ap.first_name, ap.last_name,
+                    ap.email, ap.phone_number, ap.region, ap.id_number
                 FROM application a
-                         JOIN device_catalog d ON a.device_id = d.device_id
-                         JOIN client_user cu ON a.client_user_id = cu.client_user_id
-                WHERE a.application_id = $1 AND a.client_user_id = $2
-            `, [applicationId, clientUserId]);
+                         JOIN applicant ap ON a.applicant_id = ap.applicant_id
+                WHERE a.application_id = $1 AND a.applicant_id = $2
+            `, [applicationId, applicantId]);
 
             if (result.rows.length === 0) {
                 throw new Error('Application not found.');
@@ -338,7 +292,7 @@ class ApplicationService {
 
     // ─── APPLICATION SUMMARY ──────────────────────────────────────────────────
 
-    async getApplicationSummary(clientUserId) {
+    async getApplicationSummary(applicantId) {
         try {
             const result = await db.query(`
                 SELECT
@@ -348,8 +302,8 @@ class ApplicationService {
                     COALESCE(SUM(CASE WHEN application_status = 'Rejected' THEN 1 ELSE 0 END), 0) as rejected,
                     COALESCE(SUM(CASE WHEN application_status = 'Cancelled' THEN 1 ELSE 0 END), 0) as cancelled
                 FROM application
-                WHERE client_user_id = $1
-            `, [clientUserId]);
+                WHERE applicant_id = $1
+            `, [applicantId]);
 
             return result.rows[0] || {
                 total_applications: 0, pending: 0,
@@ -366,18 +320,14 @@ class ApplicationService {
         try {
             let query = `
                 SELECT
-                    a.application_id, a.client_user_id, a.device_id,
+                    a.application_id, a.applicant_id,
                     a.application_status, a.submission_date, a.last_updated,
-                    a.rejection_reason, d.device_name, d.model, d.manufacturer,
-                    d.plan_name, d.monthly_cost, d.contract_duration_months,
-                    cu.first_name, cu.last_name, cu.email, cu.phone_number,
-                    cu.region, cu.persal_id, cu.registration_status,
-                    cu.user_type, cu.department_id,
-                    o.order_id, o.order_status, o.order_date
+                    a.rejection_reason,
+                    ap.first_name, ap.last_name, ap.email, ap.phone_number,
+                    ap.region, ap.id_number, ap.registration_status,
+                    ap.department_id
                 FROM application a
-                         JOIN device_catalog d ON a.device_id = d.device_id
-                         JOIN client_user cu ON a.client_user_id = cu.client_user_id
-                         LEFT JOIN "order" o ON a.application_id = o.application_id
+                         JOIN applicant ap ON a.applicant_id = ap.applicant_id
                 WHERE 1=1
             `;
 
@@ -389,24 +339,14 @@ class ApplicationService {
                 query += ` AND a.application_status = $${paramCount}`;
                 params.push(filters.status);
             }
-            if (filters.device_id) {
-                paramCount++;
-                query += ` AND a.device_id = $${paramCount}`;
-                params.push(parseInt(filters.device_id));
-            }
             if (filters.user_id) {
                 paramCount++;
-                query += ` AND a.client_user_id = $${paramCount}`;
+                query += ` AND a.applicant_id = $${paramCount}`;
                 params.push(parseInt(filters.user_id));
-            }
-            if (filters.user_type) {
-                paramCount++;
-                query += ` AND cu.user_type = $${paramCount}`;
-                params.push(filters.user_type);
             }
             if (filters.region) {
                 paramCount++;
-                query += ` AND cu.region = $${paramCount}`;
+                query += ` AND ap.region = $${paramCount}`;
                 params.push(filters.region);
             }
             if (filters.start_date) {
@@ -449,7 +389,7 @@ class ApplicationService {
             await client.query('BEGIN');
 
             const checkResult = await client.query(`
-                SELECT application_status, client_user_id, device_id
+                SELECT application_status, applicant_id
                 FROM application WHERE application_id = $1
             `, [applicationId]);
 
@@ -459,7 +399,7 @@ class ApplicationService {
 
             const application = checkResult.rows[0];
             const currentStatus = application.application_status;
-            const clientUserId = application.client_user_id;
+            const applicantId = application.applicant_id;
 
             // ✅ Lock: already-finalised applications cannot be re-processed
             if ((currentStatus === 'Approved' || currentStatus === 'Rejected' || currentStatus === 'Cancelled') &&
@@ -468,43 +408,36 @@ class ApplicationService {
                 throw new Error(`This application has already been ${label} and cannot be changed again.`);
             }
 
-            const validStatuses = ['Pending', 'Pending_Finance', 'Approved', 'Rejected', 'Cancelled'];
+            const validStatuses = ['Pending', 'Pending_Assessment', 'Approved', 'Rejected', 'Cancelled'];
             if (!validStatuses.includes(statusData.status)) {
                 throw new Error(`"${statusData.status}" is not a valid status.`);
             }
 
-            // Get device info for notification messages
-            const deviceResult = await client.query(
-                `SELECT device_name, plan_name FROM device_catalog WHERE device_id = $1`,
-                [application.device_id]
-            );
-            const device = deviceResult.rows[0] || { device_name: 'device', plan_name: '' };
-
             if (statusData.status === 'Approved') {
                 // ── Admin cannot directly approve ────────────────────────────
-                // Final approval must go through: Manager → Finance → Approved.
+                // Final approval must go through: Intake Clerk → Assessment Officer → Approved.
                 // Admin role here is oversight only. Use the approver dashboards.
                 throw new Error(
                     'Applications must be approved through the approval workflow: ' +
-                    'Manager review first, then Finance approval. ' +
+                    'intake review first, then assessment approval. ' +
                     'Direct admin approval is not permitted.'
                 );
 
-            } else if (statusData.status === 'Pending_Finance') {
-                // ── Admin can manually forward to Finance if needed ───────────
+            } else if (statusData.status === 'Pending_Assessment') {
+                // ── Admin can manually forward to assessment if needed ────────
                 await client.query(`
                     UPDATE application
-                    SET application_status = 'Pending_Finance', last_updated = NOW()
+                    SET application_status = 'Pending_Assessment', last_updated = NOW()
                     WHERE application_id = $1
                 `, [applicationId]);
 
-                const financeUsers = await client.query(`
-                    SELECT op_user_id FROM operational_user WHERE user_role = 'Finance'
+                const assessmentUsers = await client.query(`
+                    SELECT op_user_id FROM operational_user WHERE user_role = 'Assessment_Officer'
                 `);
-                for (const fu of financeUsers.rows) {
+                for (const au of assessmentUsers.rows) {
                     await NotificationService.createNotification(
-                        fu.op_user_id, 'Operational', 'Application Forwarded to Finance',
-                        `Application #${applicationId} for ${device.device_name} has been forwarded for financial review by an administrator.`
+                        au.op_user_id, 'Operational', 'Application Forwarded to Assessment',
+                        `Application #${applicationId} has been forwarded for means-test assessment by an administrator.`
                     );
                 }
 
@@ -527,8 +460,8 @@ class ApplicationService {
                 }
 
                 await NotificationService.createNotification(
-                    clientUserId, 'Client', 'Application Update',
-                    `We regret to inform you that your application for the ${device.device_name} was not successful. Reason: ${statusData.rejection_reason}. Please contact support if you have questions.`
+                    applicantId, 'Applicant', 'Application Update',
+                    `We regret to inform you that your application was not successful. Reason: ${statusData.rejection_reason}. Please contact support if you have questions.`
                 );
 
             } else if (statusData.status === 'Cancelled') {
@@ -551,11 +484,9 @@ class ApplicationService {
             }
 
             const updatedAppResult = await client.query(`
-                SELECT a.*, d.device_name, d.model, d.manufacturer, d.plan_name,
-                       cu.first_name, cu.last_name, cu.email
+                SELECT a.*, ap.first_name, ap.last_name, ap.email
                 FROM application a
-                         JOIN device_catalog d ON a.device_id = d.device_id
-                         JOIN client_user cu ON a.client_user_id = cu.client_user_id
+                         JOIN applicant ap ON a.applicant_id = ap.applicant_id
                 WHERE a.application_id = $1
             `, [applicationId]);
 
@@ -608,7 +539,7 @@ class ApplicationService {
                     COALESCE(SUM(CASE WHEN application_status = 'Approved' THEN 1 ELSE 0 END), 0) as approved,
                     COALESCE(SUM(CASE WHEN application_status = 'Rejected' THEN 1 ELSE 0 END), 0) as rejected,
                     COALESCE(SUM(CASE WHEN application_status = 'Cancelled' THEN 1 ELSE 0 END), 0) as cancelled,
-                    COUNT(DISTINCT client_user_id) as unique_users,
+                    COUNT(DISTINCT applicant_id) as unique_users,
                     COALESCE(AVG(
                                      CASE WHEN application_status = 'Approved'
                                               THEN EXTRACT(EPOCH FROM (last_updated - submission_date))/86400
@@ -632,32 +563,12 @@ class ApplicationService {
             }
             if (filters.region) {
                 paramCount++;
-                query += ` AND client_user_id IN (SELECT client_user_id FROM client_user WHERE region = $${paramCount})`;
+                query += ` AND applicant_id IN (SELECT applicant_id FROM applicant WHERE region = $${paramCount})`;
                 params.push(filters.region);
             }
 
-            const [result, deviceStats, userTypeStats, trendStats] = await Promise.all([
+            const [result, trendStats] = await Promise.all([
                 db.query(query, params),
-                db.query(`
-                    SELECT d.device_name, d.manufacturer, d.plan_name,
-                           COUNT(a.application_id) as total_applications,
-                           COALESCE(SUM(CASE WHEN a.application_status = 'Approved' THEN 1 ELSE 0 END), 0) as approved_count,
-                           COALESCE(SUM(CASE WHEN a.application_status = 'Rejected' THEN 1 ELSE 0 END), 0) as rejected_count,
-                           COALESCE(SUM(CASE WHEN a.application_status = 'Pending' THEN 1 ELSE 0 END), 0) as pending_count
-                    FROM device_catalog d
-                             LEFT JOIN application a ON d.device_id = a.device_id
-                    GROUP BY d.device_id, d.device_name, d.manufacturer, d.plan_name
-                    ORDER BY total_applications DESC
-                `),
-                db.query(`
-                    SELECT cu.user_type,
-                           COUNT(a.application_id) as total_applications,
-                           COALESCE(SUM(CASE WHEN a.application_status = 'Approved' THEN 1 ELSE 0 END), 0) as approved_count,
-                           COALESCE(SUM(CASE WHEN a.application_status = 'Rejected' THEN 1 ELSE 0 END), 0) as rejected_count
-                    FROM client_user cu
-                             LEFT JOIN application a ON cu.client_user_id = a.client_user_id
-                    GROUP BY cu.user_type ORDER BY total_applications DESC
-                `),
                 db.query(`
                     SELECT DATE(submission_date) as date, COUNT(*) as applications,
                         COALESCE(SUM(CASE WHEN application_status = 'Approved' THEN 1 ELSE 0 END), 0) as approved,
@@ -672,8 +583,6 @@ class ApplicationService {
                 success: true,
                 data: {
                     summary: result.rows[0],
-                    device_stats: deviceStats.rows,
-                    user_type_stats: userTypeStats.rows,
                     trend: trendStats.rows
                 }
             };
@@ -690,22 +599,12 @@ class ApplicationService {
                 SELECT
                     a.application_id, a.application_status, a.submission_date,
                     a.last_updated, a.rejection_reason,
-                    d.device_id, d.device_name, d.model, d.manufacturer,
-                    d.plan_name, d.plan_details, d.monthly_cost, d.contract_duration_months,
-                    cu.client_user_id, cu.title as user_title, cu.first_name, cu.last_name,
-                    cu.email, cu.phone_number, cu.region, cu.persal_id,
-                    cu.department_id, cu.user_type, cu.registration_status,
-                    o.order_id, o.order_status, o.order_date,
-                    mtn_staff.first_name as mtn_staff_first_name,
-                    mtn_staff.last_name as mtn_staff_last_name,
-                    (SELECT COUNT(*) FROM document doc WHERE doc.application_id = a.application_id) as document_count,
-                    del.delivery_status, del.tracking_number, del.estimated_delivery_date
+                    ap.applicant_id, ap.title as user_title, ap.first_name, ap.last_name,
+                    ap.email, ap.phone_number, ap.region, ap.id_number,
+                    ap.department_id, ap.registration_status,
+                    (SELECT COUNT(*) FROM document doc WHERE doc.application_id = a.application_id) as document_count
                 FROM application a
-                         JOIN device_catalog d ON a.device_id = d.device_id
-                         JOIN client_user cu ON a.client_user_id = cu.client_user_id
-                         LEFT JOIN "order" o ON a.application_id = o.application_id
-                         LEFT JOIN operational_user mtn_staff ON o.mtn_staff_op_user_id = mtn_staff.op_user_id
-                         LEFT JOIN delivery del ON o.order_id = del.order_id
+                         JOIN applicant ap ON a.applicant_id = ap.applicant_id
                 WHERE a.application_id = $1
             `, [applicationId]);
 
@@ -746,18 +645,17 @@ class ApplicationService {
 
     // ─── RE-SUBMIT APPLICATION ────────────────────────────────────────────────
 
-    async resubmitApplication(originalApplicationId, clientUserId, newDeviceId = null) {
+    async resubmitApplication(originalApplicationId, applicantId) {
         const client = await db.connect();
         try {
             await client.query('BEGIN');
 
-            // Verify the original application belongs to this client and is in a resubmittable state
+            // Verify the original application belongs to this applicant and is in a resubmittable state
             const origResult = await client.query(`
-                SELECT a.*, d.device_id AS orig_device_id, d.device_name
+                SELECT a.*
                 FROM application a
-                JOIN device_catalog d ON a.device_id = d.device_id
-                WHERE a.application_id = $1 AND a.client_user_id = $2
-            `, [originalApplicationId, clientUserId]);
+                WHERE a.application_id = $1 AND a.applicant_id = $2
+            `, [originalApplicationId, applicantId]);
 
             if (origResult.rows.length === 0) {
                 throw new Error('Application not found or you do not have permission to resubmit it.');
@@ -770,190 +668,59 @@ class ApplicationService {
             }
 
             // Verify eligibility
-            const eligibility = await this.checkUserEligibility(clientUserId);
+            const eligibility = await this.checkUserEligibility(applicantId);
             if (!eligibility.eligible) throw new Error(eligibility.reason);
-
-            const deviceId = newDeviceId || orig.orig_device_id;
-
-            // Verify chosen device is still active
-            await this.getDeviceById(deviceId);
 
             // Prevent duplicate pending resubmission
             const dupCheck = await client.query(`
                 SELECT application_id FROM application
-                WHERE client_user_id = $1 AND device_id = $2
-                  AND application_status = 'Pending'
-            `, [clientUserId, deviceId]);
+                WHERE applicant_id = $1 AND application_status = 'Pending'
+            `, [applicantId]);
 
             if (dupCheck.rows.length > 0) {
-                throw new Error('You already have a pending application for this device.');
+                throw new Error('You already have a pending application.');
             }
 
             // Create the new application referencing the original
             const newResult = await client.query(`
                 INSERT INTO application
-                    (client_user_id, device_id, application_status,
+                    (applicant_id, application_status,
                      submission_date, last_updated, parent_application_id)
-                VALUES ($1, $2, 'Pending', NOW(), NOW(), $3)
+                VALUES ($1, 'Pending', NOW(), NOW(), $2)
                 RETURNING *
-            `, [clientUserId, deviceId, originalApplicationId]);
+            `, [applicantId, originalApplicationId]);
 
             const newApp = newResult.rows[0];
 
             await auditService.log(client, {
-                actorId:    clientUserId,
-                actorType:  'Client',
+                actorId:    applicantId,
+                actorType:  'Applicant',
                 action:     'APPLICATION_RESUBMITTED',
                 entityType: 'application',
                 entityId:   newApp.application_id,
-                newValue:   { device_id: deviceId, parent_application_id: originalApplicationId },
+                newValue:   { parent_application_id: originalApplicationId },
             });
-
-            // Get device info for notification
-            const deviceRow = await client.query(
-                `SELECT device_name, plan_name FROM device_catalog WHERE device_id = $1`, [deviceId]
-            );
-            const device = deviceRow.rows[0] || { device_name: 'device', plan_name: '' };
 
             await client.query('COMMIT');
 
-            // Notify managers
-            const managers = await db.query(`SELECT op_user_id FROM operational_user WHERE user_role IN ('Manager','Admin')`);
-            for (const m of managers.rows) {
-                await NotificationService.createNotification(m.op_user_id, 'Operational',
+            // Notify intake clerks
+            const intakeUsers = await db.query(`SELECT op_user_id FROM operational_user WHERE user_role IN ('Intake_Clerk','Admin')`);
+            for (const iu of intakeUsers.rows) {
+                await NotificationService.createNotification(iu.op_user_id, 'Operational',
                     'Re-submitted Application Awaiting Review',
-                    `Application #${newApp.application_id} (re-submission of #${originalApplicationId}) for ${device.device_name} is awaiting manager review.`
+                    `Application #${newApp.application_id} (re-submission of #${originalApplicationId}) is awaiting intake review.`
                 ).catch(() => {});
             }
 
             return {
                 success: true,
                 application: newApp,
-                message: `Your application for the ${device.device_name} has been resubmitted successfully (Reference #${newApp.application_id}).`,
+                message: `Your application has been resubmitted successfully (Reference #${newApp.application_id}).`,
             };
 
         } catch (error) {
             await client.query('ROLLBACK');
             return { success: false, message: error.message };
-        } finally {
-            client.release();
-        }
-    }
-
-    async placeOrder(applicationId, adminOpUserId, notes = null) {
-        const client = await db.connect();
-        try {
-            await client.query('BEGIN');
-
-            // 1. Fetch application + device + client details
-            const appResult = await client.query(`
-                SELECT
-                    a.application_id,
-                    a.application_status,
-                    a.client_user_id,
-                    d.device_name,
-                    d.plan_name,
-                    cu.first_name AS client_first_name,
-                    cu.last_name  AS client_last_name,
-                    cu.email      AS client_email
-                FROM application a
-                JOIN device_catalog d ON a.device_id = d.device_id
-                JOIN client_user cu   ON a.client_user_id = cu.client_user_id
-                WHERE a.application_id = $1
-            `, [applicationId]);
-
-            if (appResult.rows.length === 0) {
-                throw new Error(`Application #${applicationId} not found.`);
-            }
-
-            const app = appResult.rows[0];
-
-            // 2. Guard: must be Approved
-            if (app.application_status !== 'Approved') {
-                return {
-                    success: false,
-                    message: `This application cannot be ordered — current status is "${app.application_status}". Only fully approved applications can have an order placed.`
-                };
-            }
-
-            // 2b. Guard: both Manager AND Finance approvals must exist
-            const approvalCheck = await client.query(`
-                SELECT approval_stage FROM approval
-                WHERE application_id = $1 AND approval_status = 'Approved'
-            `, [applicationId]);
-
-            const stages = approvalCheck.rows.map(r => r.approval_stage);
-            if (!stages.includes('manager') || !stages.includes('finance')) {
-                const missing = !stages.includes('manager') ? 'Manager' : 'Finance';
-                return {
-                    success: false,
-                    message: `Cannot place order: ${missing} approval record is missing. Both Manager and Finance approvals are required.`
-                };
-            }
-
-            // 3. Guard: prevent duplicate order
-            const existingOrder = await client.query(`
-                SELECT order_id FROM "order" WHERE application_id = $1 LIMIT 1
-            `, [applicationId]);
-
-            if (existingOrder.rows.length > 0) {
-                return {
-                    success: false,
-                    message: `An order has already been placed for Application #${applicationId} (Order #${existingOrder.rows[0].order_id}).`
-                };
-            }
-
-            // 4. Insert the order row
-            const orderResult = await client.query(`
-                INSERT INTO "order" (application_id, mtn_staff_op_user_id, order_status, order_date, notes)
-                VALUES ($1, $2, 'Processing', NOW(), $3)
-                RETURNING order_id, order_status, order_date
-            `, [applicationId, adminOpUserId, notes]);
-
-            const order = orderResult.rows[0];
-
-            // 5. Audit
-            await auditService.log(client, {
-                actorId:    adminOpUserId,
-                actorType:  'Operational',
-                action:     'ORDER_PLACED',
-                entityType: 'order',
-                entityId:   order.order_id,
-                newValue:   { application_id: applicationId, order_status: 'Processing' },
-            });
-
-            // 6. Notify client
-            await NotificationService.createNotification(
-                app.client_user_id,
-                'Client',
-                'Your Order Has Been Placed with MTN',
-                `Great news, ${app.client_first_name}! Your order for the ${app.device_name} (${app.plan_name}) has been ` +
-                `placed with MTN. You will receive another notification once your device is on its way. ` +
-                `Order reference: #${order.order_id}.`
-            );
-
-            await client.query('COMMIT');
-
-            emailService.sendOrderPlaced(
-                app.client_email, app.client_first_name, app.device_name, order.order_id
-            ).catch(() => {});
-
-            return {
-                success: true,
-                message: `Order #${order.order_id} has been successfully placed with MTN for Application #${applicationId} and is now being processed.`,
-                order: {
-                    order_id:       order.order_id,
-                    order_status:   order.order_status,
-                    order_date:     order.order_date,
-                    application_id: applicationId,
-                }
-            };
-
-        } catch (error) {
-            await client.query('ROLLBACK');
-            console.error('placeOrder error:', error);
-            if (error.message.includes('not found')) return { success: false, message: error.message };
-            return { success: false, message: friendlyError(error, 'placing order') };
         } finally {
             client.release();
         }

@@ -25,11 +25,11 @@ class AuthController {
 
     async completeProfile(req, res) {
         try {
-            const clientUserId = parseInt(req.params.clientUserId);
+            const applicantId = parseInt(req.params.applicantId);
             const files = req.files;
 
             // Ensure the token owner matches the URL param (prevents IDOR)
-            if (req.user.userId !== clientUserId) {
+            if (req.user.userId !== applicantId) {
                 return res.status(403).json({
                     success: false,
                     message: 'You can only complete your own profile.',
@@ -37,14 +37,11 @@ class AuthController {
                 });
             }
 
-            if (!files?.invoice_file) {
-                return res.status(400).json({ success: false, message: 'Invoice file is required' });
-            }
-            if (!files.id_document || !files.payslip_document) {
-                return res.status(400).json({ success: false, message: 'ID document and Payslip are required' });
+            if (!files?.id_document || !files?.income_document) {
+                return res.status(400).json({ success: false, message: 'ID document and proof of income are required' });
             }
 
-            const result = await authService.completeProfile(clientUserId, req.body, files);
+            const result = await authService.completeProfile(applicantId, files);
 
             return res.status(200).json({
                 success: true,
@@ -82,10 +79,10 @@ class AuthController {
         }
     }
 
-    async loginClient(req, res) {
+    async loginApplicant(req, res) {
         try {
             const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.ip;
-            const { user, accessToken, refreshToken } = await authService.loginClientUser(req.body, ip);
+            const { user, accessToken, refreshToken } = await authService.loginApplicantUser(req.body, ip);
             return res.status(200).json({
                 success: true,
                 message: 'Login successful',

@@ -7,32 +7,6 @@ const emailService   = require('./emailService');
 
 
 class AdminService {
-    async getClientInvoice(userId) {
-        const result = await db.query(
-            `SELECT invoice_path, first_name, last_name
-             FROM client_user
-             WHERE client_user_id = $1`,
-            [userId]
-        );
-        if (result.rows.length === 0 || !result.rows[0].invoice_path) {
-            throw new Error('Invoice not found for this user');
-        }
-        const storagePath = result.rows[0].invoice_path;
-        const {buffer, contentType} = await storage.downloadFile(storagePath);
-        return {
-            buffer,
-            mimeType: contentType || storage.getMimeFromPath(storagePath),
-            fileName: `invoice_${result.rows[0].first_name}_${result.rows[0].last_name}${path.extname(storagePath)}`,
-        };
-    }
-
-    async downloadInvoice(userId, res) {
-        const invoiceInfo = await this.getClientInvoice(userId);
-        res.setHeader('Content-Disposition', `attachment; filename="${invoiceInfo.fileName}"`);
-        res.setHeader('Content-Type', invoiceInfo.mimeType);
-        res.setHeader('Content-Length', invoiceInfo.buffer.length);
-        res.end(invoiceInfo.buffer);
-    }
 
     // Helper method to get MIME type
     getMimeType(filePath) {
@@ -49,14 +23,13 @@ class AdminService {
         return mimeTypes[ext] || 'application/octet-stream';
     }
 
-    //Sphelele
     async getAllUsers() {
         try {
             const query = `
                 SELECT *
-                FROM (SELECT client_user_id AS id,
-                             'client'       AS user_category,
-                             user_type      AS role, -- Advocate / Magistrate
+                FROM (SELECT applicant_id  AS id,
+                             'applicant'   AS user_category,
+                             NULL          AS role,
                              title,
                              first_name,
                              last_name,
@@ -64,13 +37,13 @@ class AdminService {
                              phone_number,
                              region,
                              created_at
-                      FROM client_user
+                      FROM applicant
 
                       UNION ALL
 
                       SELECT op_user_id    AS id,
                              'operational' AS user_category,
-                             user_role     AS role, -- Admin / MTN_Staff / etc
+                             user_role     AS role, -- Admin / Intake_Clerk / etc
                              title,
                              first_name,
                              last_name,
@@ -92,82 +65,66 @@ class AdminService {
         }
     }
 
-    // Get all client users
-    async getAllClientUsers() {
+    // Get all applicants
+    async getAllApplicants() {
         try {
             const result = await db.query(
-                `SELECT client_user_id,
+                `SELECT applicant_id,
                         title,
                         first_name,
                         last_name,
                         email,
                         phone_number,
                         region,
-                        persal_id,
+                        id_number,
                         department_id,
-                        user_type,
-                        network_provider,
-                        contract_duration_months,
-                        contract_end_date,
-                        invoice_path,
                         registration_status,
                         verification_notes,
                         created_at
-                 FROM client_user
+                 FROM applicant
                  ORDER BY created_at DESC`,
                 []
             );
 
-            return result.rows.map(user => ({
-                ...user,
-                has_invoice: !!user.invoice_path,
-                invoice_file_name: user.invoice_path ? path.basename(user.invoice_path) : null
-            }));
+            return result.rows;
         } catch (error) {
-            throw new Error(`Error fetching client users: ${error.message}`);
+            throw new Error(`Error fetching applicants: ${error.message}`);
         }
     }
 
-    // Get client user by ID
-    async getClientUserById(userId) {
+    // Get applicant by ID
+    async getApplicantById(userId) {
         try {
             const result = await db.query(
-                `SELECT client_user_id,
+                `SELECT applicant_id,
                         title,
                         first_name,
                         last_name,
                         email,
                         phone_number,
                         region,
-                        persal_id,
+                        id_number,
                         department_id,
-                        user_type,
-                        network_provider,
-                        contract_duration_months,
-                        contract_end_date,
-                        invoice_path,
                         registration_status,
                         verification_notes,
                         created_at,
                         updated_at
-                 FROM client_user
-                 WHERE client_user_id = $1`,
+                 FROM applicant
+                 WHERE applicant_id = $1`,
                 [userId]
             );
 
             if (result.rows.length === 0) {
-                throw new Error('Client user not found');
+                throw new Error('Applicant not found');
             }
 
             const user = result.rows[0];
             return {
                 ...user,
-                has_invoice: !!user.invoice_path,
-                invoice_file_name: user.invoice_path ? path.basename(user.invoice_path) : null,
                 profile_completed: user.registration_status === 'Profile_Completed' || user.registration_status === 'Verified'
             };
         } catch (error) {
-            throw new Error(`Error fetching client user: ${error.message}`);
+            throw new Error(`Error fetching applicant: ${error.message}`);
         }
     }
 
@@ -224,12 +181,12 @@ class AdminService {
     async updateUserRegistrationStatus(userId, status, notes) {
         try {
             const result = await db.query(
-                `UPDATE client_user
+                `UPDATE applicant
                  SET registration_status = $1,
                      verification_notes  = $2,
                      updated_at          = CURRENT_TIMESTAMP
-                 WHERE client_user_id = $3 RETURNING 
-                    client_user_id,
+                 WHERE applicant_id = $3 RETURNING
+                    applicant_id,
                     first_name,
                     last_name,
                     email,
@@ -248,15 +205,15 @@ class AdminService {
         }
     }
 
-    async updateClientUser(userId, data) {
-        const { title, first_name, last_name, phone_number, email, department_id, region, user_type, persal_id } = data;
+    async updateApplicant(userId, data) {
+        const { title, first_name, last_name, phone_number, email, department_id, region, id_number } = data;
 
         if (!first_name?.trim() || !last_name?.trim() || !email?.trim()) {
             throw new Error('first_name, last_name and email are required.');
         }
 
         const emailCheck = await db.query(
-            `SELECT client_user_id FROM client_user WHERE email = $1 AND client_user_id <> $2`,
+            `SELECT applicant_id FROM applicant WHERE email = $1 AND applicant_id <> $2`,
             [email.trim().toLowerCase(), userId]
         );
         if (emailCheck.rows.length > 0) {
@@ -264,7 +221,7 @@ class AdminService {
         }
 
         const result = await db.query(
-            `UPDATE client_user
+            `UPDATE applicant
              SET title         = COALESCE($1, title),
                  first_name    = $2,
                  last_name     = $3,
@@ -272,33 +229,32 @@ class AdminService {
                  phone_number  = COALESCE($5, phone_number),
                  department_id = COALESCE($6, department_id),
                  region        = COALESCE($7, region),
-                 user_type     = COALESCE($8, user_type),
-                 persal_id     = COALESCE($9, persal_id),
+                 id_number     = COALESCE($8, id_number),
                  updated_at    = CURRENT_TIMESTAMP
-             WHERE client_user_id = $10
-             RETURNING client_user_id, title, first_name, last_name, email, phone_number,
-                       department_id, region, user_type, persal_id, registration_status`,
+             WHERE applicant_id = $9
+             RETURNING applicant_id, title, first_name, last_name, email, phone_number,
+                       department_id, region, id_number, registration_status`,
             [title || null, first_name.trim(), last_name.trim(),
              email.trim().toLowerCase(), phone_number || null,
-             department_id || null, region || null, user_type || null,
-             persal_id || null, userId]
+             department_id || null, region || null,
+             id_number || null, userId]
         );
 
-        if (result.rows.length === 0) throw new Error('Client user not found.');
+        if (result.rows.length === 0) throw new Error('Applicant not found.');
         return result.rows[0];
     }
 
-    async deleteClientUser(userId) {
+    async deleteApplicant(userId) {
         const result = await db.query(
-            `UPDATE client_user
+            `UPDATE applicant
              SET registration_status = 'Deactivated',
                  updated_at           = CURRENT_TIMESTAMP
-             WHERE client_user_id = $1 AND registration_status <> 'Deactivated'
-             RETURNING client_user_id, first_name, last_name, email, registration_status`,
+             WHERE applicant_id = $1 AND registration_status <> 'Deactivated'
+             RETURNING applicant_id, first_name, last_name, email, registration_status`,
             [userId]
         );
         if (result.rows.length === 0) {
-            throw new Error('Client user not found or already deactivated.');
+            throw new Error('Applicant not found or already deactivated.');
         }
         return result.rows[0];
     }
@@ -311,10 +267,10 @@ class AdminService {
                 WITH
                     client_stats AS (
                         SELECT registration_status, COUNT(*) AS count
-                FROM client_user GROUP BY registration_status
+                FROM applicant GROUP BY registration_status
                     ),
                     client_total AS (
-                SELECT COUNT(*) AS total FROM client_user
+                SELECT COUNT(*) AS total FROM applicant
                     ),
                     op_stats AS (
                 SELECT user_role, COUNT(*) AS count
@@ -335,7 +291,7 @@ class AdminService {
             const opTotal       = parseInt(row.op_total     || 0);
 
             return {
-                client_users: {
+                applicants: {
                     stats: row.client_stats || [],
                     total: clientTotal,
                 },
@@ -354,14 +310,14 @@ class AdminService {
     async getRecentRegistrations() {
         try {
             const result = await db.query(
-                `SELECT 'client'       as user_type,
-                        client_user_id as id,
+                `SELECT 'applicant'    as user_type,
+                        applicant_id   as id,
                         first_name,
                         last_name,
                         email,
                         registration_status,
                         created_at
-                 FROM client_user
+                 FROM applicant
                  WHERE created_at >= NOW() - INTERVAL '7 days'
 
                  UNION ALL
@@ -386,27 +342,27 @@ class AdminService {
         }
     }
 
-    // Search users by name, email, or persal_id
+    // Search users by name, email, or id_number
     async searchUsers(searchTerm) {
         try {
             const result = await db.query(
-                `SELECT 'client'       as user_type,
-                        client_user_id as id,
+                `SELECT 'applicant'    as user_type,
+                        applicant_id   as id,
                         first_name,
                         last_name,
                         email,
                         phone_number,
-                        persal_id,
+                        id_number,
                         registration_status,
-                        user_type      as client_user_type
-                 FROM client_user
+                        NULL           as role_type
+                 FROM applicant
                  WHERE first_name ILIKE $1
                     OR
                      last_name ILIKE $1
                     OR
                      email ILIKE $1
                     OR
-                     persal_id ILIKE $1
+                     id_number ILIKE $1
 
                  UNION ALL
 
@@ -416,9 +372,9 @@ class AdminService {
                        last_name,
                        email,
                        NULL          as phone_number,
-                       NULL          as persal_id,
+                       NULL          as id_number,
                        'Verified'    as registration_status,
-                       user_role     as client_user_type
+                       user_role     as role_type
                 FROM operational_user
                 WHERE first_name ILIKE $1
                    OR
@@ -437,49 +393,22 @@ class AdminService {
         }
     }
 
-    // Get user activity summary (applications, orders, etc.)
+    // Get user activity summary (applications per applicant)
     async getUserActivitySummary() {
         try {
-            const [applicationsByUser, ordersByUser, activeContracts] = await Promise.all([
-                // Applications per user
-                db.query(`
-                    SELECT cu.client_user_id,
-                           cu.first_name,
-                           cu.last_name,
-                           COUNT(a.application_id) as application_count
-                    FROM client_user cu
-                             LEFT JOIN application a ON cu.client_user_id = a.client_user_id
-                    GROUP BY cu.client_user_id
-                    ORDER BY application_count DESC LIMIT 10
-                `),
-
-                // Orders per user
-                db.query(`
-                    SELECT cu.client_user_id,
-                           cu.first_name,
-                           cu.last_name,
-                           COUNT(o.order_id) as order_count
-                    FROM client_user cu
-                             LEFT JOIN application a ON cu.client_user_id = a.client_user_id
-                             LEFT JOIN "order" o ON a.application_id = o.application_id
-                    WHERE o.order_status = 'Delivered'
-                    GROUP BY cu.client_user_id
-                    ORDER BY order_count DESC LIMIT 10
-                `),
-
-                // Active contracts count
-                db.query(`
-                    SELECT COUNT(*) as active_contracts
-                    FROM contract c
-                             JOIN "order" o ON c.order_id = o.order_id
-                    WHERE o.order_status = 'Delivered'
-                `)
-            ]);
+            const applicationsByUser = await db.query(`
+                SELECT a.applicant_id,
+                       a.first_name,
+                       a.last_name,
+                       COUNT(app.application_id) as application_count
+                FROM applicant a
+                         LEFT JOIN application app ON a.applicant_id = app.applicant_id
+                GROUP BY a.applicant_id
+                ORDER BY application_count DESC LIMIT 10
+            `);
 
             return {
                 top_applicants: applicationsByUser.rows,
-                top_ordered_users: ordersByUser.rows,
-                active_contracts: parseInt(activeContracts.rows[0].active_contracts)
             };
         } catch (error) {
             throw new Error(`Error fetching activity summary: ${error.message}`);
@@ -500,28 +429,28 @@ class AdminService {
                 WITH
                     client_stats AS (
                         SELECT registration_status, COUNT(*) AS count
-                FROM client_user GROUP BY registration_status
+                FROM applicant GROUP BY registration_status
                     ),
                     op_stats AS (
                 SELECT user_role, COUNT(*) AS count
                 FROM operational_user GROUP BY user_role
                     ),
-                    client_total   AS (SELECT COUNT(*) AS total FROM client_user),
+                    client_total   AS (SELECT COUNT(*) AS total FROM applicant),
                     op_total       AS (SELECT COUNT(*) AS total FROM operational_user),
-                    new_clients    AS (SELECT COUNT(*) AS count FROM client_user      WHERE created_at >= $1),
+                    new_clients    AS (SELECT COUNT(*) AS count FROM applicant         WHERE created_at >= $1),
                     new_op         AS (SELECT COUNT(*) AS count FROM operational_user WHERE created_at >= $1),
-                    prev_clients   AS (SELECT COUNT(*) AS count FROM client_user      WHERE created_at >= $2 AND created_at < $1),
+                    prev_clients   AS (SELECT COUNT(*) AS count FROM applicant         WHERE created_at >= $2 AND created_at < $1),
                     prev_op        AS (SELECT COUNT(*) AS count FROM operational_user WHERE created_at >= $2 AND created_at < $1),
                     region_stats   AS (
                 SELECT COALESCE(region, 'Not Specified') AS region, COUNT(*) AS count
-                FROM client_user GROUP BY region ORDER BY count DESC
+                FROM applicant GROUP BY region ORDER BY count DESC
                     ),
                     monthly_trends AS (
                 SELECT * FROM (
                     SELECT TO_CHAR(DATE_TRUNC('month', created_at), 'Mon') AS month,
                     EXTRACT(MONTH FROM DATE_TRUNC('month', created_at)) AS month_num,
                     COUNT(*) AS registrations, 'client' AS user_type
-                    FROM client_user WHERE created_at >= $3
+                    FROM applicant WHERE created_at >= $3
                     GROUP BY DATE_TRUNC('month', created_at)
                     UNION ALL
                     SELECT TO_CHAR(DATE_TRUNC('month', created_at), 'Mon') AS month,
@@ -533,9 +462,9 @@ class AdminService {
                     ),
                     recent_reg AS (
                 SELECT * FROM (
-                    SELECT 'client' AS user_type, client_user_id AS id,
+                    SELECT 'client' AS user_type, applicant_id AS id,
                     first_name, last_name, email, registration_status, created_at
-                    FROM client_user WHERE created_at >= NOW() - INTERVAL '7 days'
+                    FROM applicant WHERE created_at >= NOW() - INTERVAL '7 days'
                     UNION ALL
                     SELECT 'operational' AS user_type, op_user_id AS id,
                     first_name, last_name, email, 'Verified' AS registration_status, created_at
@@ -569,7 +498,7 @@ class AdminService {
 
             const clientStats = row.client_stats || [];
             const userStats = {
-                client_users:      { stats: clientStats, total: clientTotal },
+                applicants:        { stats: clientStats, total: clientTotal },
                 operational_users: { stats: row.op_stats || [], total: opTotal },
                 total_users:       clientTotal + opTotal,
             };
@@ -584,7 +513,7 @@ class AdminService {
             }, {});
 
             // Application stats — single query
-            let application_stats = { total: 0, by_status: [], top_applicants: [], active_contracts: 0 };
+            let application_stats = { total: 0, by_status: [], top_applicants: [] };
             try {
                 const appResult = await db.query(`
                     WITH
@@ -593,22 +522,16 @@ class AdminService {
                     FROM application GROUP BY application_status ORDER BY count DESC
                         ),
                         total_apps AS (SELECT COUNT(*) AS total FROM application),
-                        contracts  AS (
-                    SELECT COUNT(*) AS active_contracts
-                    FROM contract c JOIN "order" o ON c.order_id = o.order_id
-                    WHERE o.order_status = 'Delivered'
-                        ),
                         top_applicants AS (
-                    SELECT cu.client_user_id, cu.first_name, cu.last_name,
-                        COUNT(a.application_id) AS application_count
-                    FROM client_user cu
-                        LEFT JOIN application a ON cu.client_user_id = a.client_user_id
-                    GROUP BY cu.client_user_id ORDER BY application_count DESC LIMIT 5
+                    SELECT a.applicant_id, a.first_name, a.last_name,
+                        COUNT(app.application_id) AS application_count
+                    FROM applicant a
+                        LEFT JOIN application app ON a.applicant_id = app.applicant_id
+                    GROUP BY a.applicant_id ORDER BY application_count DESC LIMIT 5
                         )
                     SELECT
                             (SELECT JSON_AGG(ROW_TO_JSON(s)) FROM by_status s)       AS by_status,
                             (SELECT total FROM total_apps)                            AS total,
-                            (SELECT active_contracts FROM contracts)                  AS active_contracts,
                             (SELECT JSON_AGG(ROW_TO_JSON(t)) FROM top_applicants t)  AS top_applicants
                 `);
                 const ar = appResult.rows[0];
@@ -616,47 +539,9 @@ class AdminService {
                     total:            parseInt(ar.total            || 0),
                     by_status:        (ar.by_status || []).map(s => ({ status: s.status, count: parseInt(s.count) })),
                     top_applicants:   (ar.top_applicants || []).map(u => ({
-                        client_user_id: u.client_user_id, first_name: u.first_name,
+                        applicant_id: u.applicant_id, first_name: u.first_name,
                         last_name: u.last_name, application_count: parseInt(u.application_count),
                     })),
-                    active_contracts: parseInt(ar.active_contracts || 0),
-                };
-            } catch (_) {}
-
-            // Device stats — single CTE query
-            let device_stats = { total: 0, active: 0, inactive: 0, discontinued: 0, avg_monthly_cost: '0.00', min_cost: 0, max_cost: 0, by_manufacturer: [] };
-            try {
-                const devResult = await db.query(`
-                    WITH
-                        counts AS (
-                            SELECT
-                                COUNT(*) AS total,
-                                COUNT(*) FILTER (WHERE status ILIKE 'active')       AS active,
-                                COUNT(*) FILTER (WHERE status ILIKE 'inactive')     AS inactive,
-                                COUNT(*) FILTER (WHERE status ILIKE 'discontinued') AS discontinued,
-                                ROUND(AVG(monthly_cost)::numeric, 2)                AS avg_monthly_cost,
-                                MIN(monthly_cost) AS min_cost,
-                                MAX(monthly_cost) AS max_cost
-                            FROM device_catalog
-                        ),
-                        by_mfr AS (
-                            SELECT manufacturer, COUNT(*) AS count
-                    FROM device_catalog GROUP BY manufacturer ORDER BY count DESC LIMIT 8
-                        )
-                    SELECT
-                            (SELECT ROW_TO_JSON(c) FROM counts c)           AS counts,
-                            (SELECT JSON_AGG(ROW_TO_JSON(m)) FROM by_mfr m) AS by_manufacturer
-                `);
-                const d = devResult.rows[0]?.counts || {};
-                device_stats = {
-                    total:            parseInt(d.total            || 0),
-                    active:           parseInt(d.active           || 0),
-                    inactive:         parseInt(d.inactive         || 0),
-                    discontinued:     parseInt(d.discontinued     || 0),
-                    avg_monthly_cost: parseFloat(d.avg_monthly_cost || 0).toFixed(2),
-                    min_cost:         parseFloat(d.min_cost        || 0),
-                    max_cost:         parseFloat(d.max_cost        || 0),
-                    by_manufacturer:  (devResult.rows[0]?.by_manufacturer || []).map(r => ({ manufacturer: r.manufacturer, count: parseInt(r.count) })),
                 };
             } catch (_) {}
 
@@ -685,7 +570,6 @@ class AdminService {
                         : 0,
                 },
                 application_stats,
-                device_stats,
                 recent_registrations: row.recent_registrations || [],
             };
         } catch (error) {
@@ -693,8 +577,7 @@ class AdminService {
         }
     }
     // ── REPLACE: getDashboardMetrics() ───────────────────────────────────────────
-// Now returns: all previous fields PLUS today's application volume,
-// contract fulfilment rate, and device active ratio.
+// Now returns: all previous fields PLUS today's application volume.
 
     async getDashboardMetrics() {
         try {
@@ -705,34 +588,32 @@ class AdminService {
             const result = await db.query(`
                 WITH
                     todays_reg AS (
-                        SELECT COUNT(*) AS count FROM client_user WHERE created_at >= $1
+                        SELECT COUNT(*) AS count FROM applicant WHERE created_at >= $1
                     ),
                     yesterdays_reg AS (
-                SELECT COUNT(*) AS count FROM client_user WHERE created_at >= $2 AND created_at < $1
+                SELECT COUNT(*) AS count FROM applicant WHERE created_at >= $2 AND created_at < $1
                     ),
                     pending AS (
-                SELECT COUNT(*) AS count FROM client_user WHERE registration_status = 'Pending'
+                SELECT COUNT(*) AS count FROM applicant WHERE registration_status = 'Pending'
                     ),
                     recently_verified AS (
-                SELECT COUNT(*) AS count FROM client_user
+                SELECT COUNT(*) AS count FROM applicant
                 WHERE registration_status = 'Verified' AND updated_at >= NOW() - INTERVAL '7 days'
                     ),
                     avg_verification AS (
                 SELECT COALESCE(AVG(EXTRACT(EPOCH FROM (updated_at - created_at)) / 86400), 0) AS avg_days
-                FROM client_user WHERE registration_status = 'Verified' AND updated_at IS NOT NULL
+                FROM applicant WHERE registration_status = 'Verified' AND updated_at IS NOT NULL
                     ),
                     top_region AS (
-                SELECT region, COUNT(*) AS count FROM client_user
+                SELECT region, COUNT(*) AS count FROM applicant
                 WHERE region IS NOT NULL AND region != ''
                 GROUP BY region ORDER BY count DESC LIMIT 1
                     ),
                     todays_apps AS (
                 SELECT COUNT(*) AS count FROM application WHERE created_at >= $1
                     ),
-                    fulfilment AS (
-                SELECT
-                    (SELECT COUNT(*) FROM contract c JOIN "order" o ON c.order_id = o.order_id WHERE o.order_status = 'Delivered') AS fulfilled,
-                    (SELECT COUNT(*) FROM application) AS total_apps
+                    total_apps AS (
+                SELECT COUNT(*) AS count FROM application
                     )
                 SELECT
                         (SELECT count    FROM todays_reg)        AS todays_registrations,
@@ -743,8 +624,7 @@ class AdminService {
                         (SELECT region   FROM top_region)        AS most_active_region,
                         (SELECT count    FROM top_region)        AS region_user_count,
                         (SELECT count    FROM todays_apps)       AS todays_applications,
-                        (SELECT fulfilled  FROM fulfilment)      AS fulfilled,
-                        (SELECT total_apps FROM fulfilment)      AS total_apps
+                        (SELECT count    FROM total_apps)        AS total_apps
             `, [today, yesterday]);
 
             const row             = result.rows[0];
@@ -753,10 +633,6 @@ class AdminService {
             const dailyGrowth     = yesterdaysCount > 0
                 ? Math.round(((todaysCount - yesterdaysCount) / yesterdaysCount) * 100)
                 : (todaysCount > 0 ? 100 : 0);
-
-            const fulfilled  = parseInt(row.fulfilled  || 0);
-            const totalApps  = parseInt(row.total_apps || 0);
-            const fulfilmentRate = totalApps > 0 ? parseFloat(((fulfilled / totalApps) * 100).toFixed(1)) : 0;
 
             return {
                 todays_registrations:     todaysCount,
@@ -768,9 +644,7 @@ class AdminService {
                 region_user_count:        parseInt(row.region_user_count     || 0),
                 timestamp:                new Date().toISOString(),
                 todays_applications:      parseInt(row.todays_applications   || 0),
-                active_contracts:         fulfilled,
-                total_applications:       totalApps,
-                contract_fulfilment_rate: fulfilmentRate,
+                total_applications:       parseInt(row.total_apps            || 0),
             };
         } catch (error) {
             throw new Error(`Error fetching dashboard metrics: ${error.message}`);
@@ -851,10 +725,8 @@ class AdminService {
     }
 
     //DOCUMENTS
-    // In AdminService.js - fix the UNION ALL ORDER BY issue
     async getAllUserDocuments(userId) {
         try {
-            // Get regular documents from document table
             const documentsResult = await db.query(
                 `SELECT document_id,
                         document_type,
@@ -862,34 +734,18 @@ class AdminService {
                         upload_date,
                         document_status,
                         application_id,
-                        false   as is_invoice,
                         -- Add sort_order for consistent ordering
                         CASE document_type
                             WHEN 'ID' THEN 1
-                            WHEN 'Payslip' THEN 2
+                            WHEN 'Proof_of_Income' THEN 2
                             WHEN 'Proof_of_Residence' THEN 3
-                            ELSE 4
+                            WHEN 'Affidavit' THEN 4
+                            ELSE 5
                             END as sort_order
                  FROM document
-                 WHERE client_user_id = $1
-
-                 UNION ALL
-
-                 -- Get invoice as a document
-                 SELECT -1           as document_id,
-                        'Invoice'    as document_type,
-                        invoice_path as file_path,
-                        created_at   as upload_date,
-                        'Verified'   as document_status,
-                        NULL         as application_id,
-                        true         as is_invoice,
-                        0            as sort_order -- Invoices come first
-                 FROM client_user
-                 WHERE client_user_id = $2
-                   AND invoice_path IS NOT NULL
-
+                 WHERE applicant_id = $1
                  ORDER BY sort_order, upload_date DESC`,
-                [userId, userId]
+                [userId]
             );
 
             if (documentsResult.rows.length === 0) {
@@ -899,7 +755,6 @@ class AdminService {
             const documents = documentsResult.rows.map(doc => ({
                 document_id: doc.document_id,
                 document_type: doc.document_type,
-                is_invoice: doc.is_invoice,
                 file_name: path.basename(doc.file_path),
                 file_exists: !!doc.file_path,
                 file_size: null,
@@ -916,43 +771,21 @@ class AdminService {
         }
     }
 
-// Download ANY document (works for invoice, ID, payslip, etc.)
-    // Fix the downloadUserDocument method - the parameter order was wrong
+// Download ANY document
     async downloadUserDocument(documentId) {
         try {
-            let query;
-            let params;
+            const query = `
+                SELECT d.file_path,
+                       d.document_type,
+                       d.document_status,
+                       a.first_name,
+                       a.last_name
+                FROM document d
+                         LEFT JOIN applicant a ON d.applicant_id = a.applicant_id
+                WHERE d.document_id = $1
+            `;
 
-            // Check if this is an invoice (negative ID)
-            if (documentId < 0) {
-                // This is an invoice - get from client_user table
-                query = `
-                    SELECT invoice_path as file_path,
-                           'Invoice'    as document_type,
-                           'Verified'   as document_status,
-                           first_name,
-                           last_name
-                    FROM client_user
-                    WHERE client_user_id = $1
-                      AND invoice_path IS NOT NULL
-                `;
-                params = [Math.abs(documentId)]; // Convert back to positive user ID
-            } else {
-                // Regular document
-                query = `
-                    SELECT d.file_path,
-                           d.document_type,
-                           d.document_status,
-                           cu.first_name,
-                           cu.last_name
-                    FROM document d
-                             LEFT JOIN client_user cu ON d.client_user_id = cu.client_user_id
-                    WHERE d.document_id = $1
-                `;
-                params = [documentId];
-            }
-
-            const result = await db.query(query, params);
+            const result = await db.query(query, [documentId]);
 
             if (result.rows.length === 0) {
                 throw new Error('Document not found');
@@ -1007,8 +840,8 @@ class AdminService {
     }
 
     // Normalise a DB path to a Supabase storage key.
-    // Old disk paths like /uploads/invoices/file.pdf → invoices/file.pdf
-    // New Supabase paths like invoices/file.pdf → invoices/file.pdf (unchanged)
+    // Old disk paths like /uploads/documents/file.pdf → documents/file.pdf
+    // New Supabase paths like documents/file.pdf → documents/file.pdf (unchanged)
     _normaliseStoragePath(rawPath) {
         if (!rawPath) return null;
         // Strip leading slash
@@ -1027,16 +860,7 @@ class AdminService {
     // Returns a short-lived signed Supabase URL for direct browser viewing
     // ✅ SIMPLIFIED: No more Supabase logic — just return /api/files URLs
     async getDocumentSignedUrl(documentId) {
-        let query, params;
-        if (documentId < 0) {
-            query = `SELECT invoice_path AS file_path FROM client_user WHERE client_user_id = $1 AND invoice_path IS NOT NULL`;
-            params = [Math.abs(documentId)];
-        } else {
-            query = `SELECT file_path FROM document WHERE document_id = $1`;
-            params = [documentId];
-        }
-
-        const result = await db.query(query, params);
+        const result = await db.query(`SELECT file_path FROM document WHERE document_id = $1`, [documentId]);
         if (result.rows.length === 0 || !result.rows[0].file_path) {
             throw new Error('Document not found');
         }
@@ -1048,25 +872,6 @@ class AdminService {
         const url = `/api/files/${storagePath}`;
 
         console.log(`✅ Document URL: ${url}`);
-        return url;
-    }
-
-    async getInvoiceSignedUrl(userId) {
-        const result = await db.query(
-            `SELECT invoice_path FROM client_user WHERE client_user_id = $1 AND invoice_path IS NOT NULL`,
-            [userId]
-        );
-
-        if (result.rows.length === 0 || !result.rows[0].invoice_path) {
-            throw new Error('Invoice not found for this user');
-        }
-
-        const rawPath = result.rows[0].invoice_path;
-        console.log(`📄 Invoice path from DB: ${rawPath}`);
-
-        const storagePath = this._normaliseStoragePath(rawPath);
-        const url = `/api/files/${storagePath}`;
-        console.log(`✅ Invoice URL: ${url}`);
         return url;
     }
 
@@ -1280,7 +1085,7 @@ class AdminService {
                 ORDER BY user_role`),
             db.query(`
                 SELECT registration_status, COUNT(*) AS count
-                FROM client_user
+                FROM applicant
                 GROUP BY registration_status`),
             db.query(`
                 SELECT application_status, COUNT(*) AS count
@@ -1304,7 +1109,7 @@ class AdminService {
                 total: opTotal,
                 by_role: usersResult.rows,
             },
-            client_users: {
+            applicants: {
                 total: clientTotal,
                 by_status: clientResult.rows,
             },

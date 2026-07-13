@@ -73,7 +73,7 @@ async function createDelegation({ delegatorId, delegateId, startDate, endDate, r
 
         await auditService.log(client, {
             actorId:    delegatorId,
-            actorType:  'operational_user',
+            actorType:  'Operational',
             action:     'DELEGATION_CREATED',
             entityType: 'approval_delegation',
             entityId:   ins.rows[0].delegation_id,
@@ -114,7 +114,7 @@ async function revokeDelegation(delegationId, actorId) {
 
         await auditService.log(client, {
             actorId:    actorId,
-            actorType:  'operational_user',
+            actorType:  'Operational',
             action:     'DELEGATION_REVOKED',
             entityType: 'approval_delegation',
             entityId:   delegationId,
@@ -135,7 +135,7 @@ async function getEligibleDelegates(excludeUserId) {
         `SELECT op_user_id, first_name, last_name, user_role, department_id
          FROM operational_user
          WHERE op_user_id <> $1
-           AND user_role IN ('Manager', 'Approver', 'Finance', 'Admin')
+           AND user_role IN ('Intake_Clerk', 'Assessment_Officer', 'Supervisor', 'Admin')
            AND is_deleted = FALSE
          ORDER BY user_role, last_name`,
         [excludeUserId]

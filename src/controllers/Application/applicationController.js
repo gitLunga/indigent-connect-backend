@@ -23,51 +23,17 @@ function fail(res, message, statusCode = 400) {
 
 const applicationController = {
 
-    // ─── GET AVAILABLE DEVICES ────────────────────────────────────────────────
-
-    getAvailableDevices: async (req, res) => {
-        try {
-            const devices = await applicationService.getAvailableDevices();
-
-            if (devices.length === 0) {
-                return ok(res, 'No devices are currently available. Please check back later.', { devices, count: 0 });
-            }
-
-            return ok(res, `${devices.length} device(s) available.`, { devices, count: devices.length });
-        } catch (error) {
-            console.error('Get devices error:', error);
-            return fail(res, error.message, 500);
-        }
-    },
-
-    // ─── GET DEVICE DETAILS ───────────────────────────────────────────────────
-
-    getDeviceDetails: async (req, res) => {
-        try {
-            const { deviceId } = req.params;
-            const device = await applicationService.getDeviceById(parseInt(deviceId));
-            return ok(res, 'Device details retrieved successfully.', { device });
-        } catch (error) {
-            console.error('Get device details error:', error);
-            const status = error.message.includes('no longer available') ? 404 : 500;
-            return fail(res, error.message, status);
-        }
-    },
-
     // ─── SUBMIT APPLICATION ───────────────────────────────────────────────────
 
     submitApplication: async (req, res) => {
         try {
-            const { client_user_id, device_id } = req.body;
+            const { applicant_id } = req.body;
 
-            if (!client_user_id || !device_id) {
-                return fail(res, 'Please provide both your user ID and the selected device to apply.', 400);
+            if (!applicant_id) {
+                return fail(res, 'Please provide your user ID to apply.', 400);
             }
 
-            const result = await applicationService.submitApplication(
-                parseInt(client_user_id),
-                parseInt(device_id)
-            );
+            const result = await applicationService.submitApplication(parseInt(applicant_id));
 
             if (result.success) {
                 return ok(res, result.message, { application: result.application }, 201);
@@ -86,13 +52,13 @@ const applicationController = {
 
     getUserApplications: async (req, res) => {
         try {
-            const { clientUserId } = req.params;
+            const { applicantId } = req.params;
 
-            if (!clientUserId) {
+            if (!applicantId) {
                 return fail(res, 'User ID is required.', 400);
             }
 
-            const applications = await applicationService.getUserApplications(parseInt(clientUserId));
+            const applications = await applicationService.getUserApplications(parseInt(applicantId));
 
             if (applications.length === 0) {
                 return ok(res, 'You have not submitted any applications yet.', { applications, count: 0 });
@@ -109,11 +75,11 @@ const applicationController = {
 
     getApplicationDetails: async (req, res) => {
         try {
-            const { clientUserId, applicationId } = req.params;
+            const { applicantId, applicationId } = req.params;
 
             const application = await applicationService.getApplicationDetails(
                 parseInt(applicationId),
-                parseInt(clientUserId)
+                parseInt(applicantId)
             );
 
             return ok(res, 'Application details retrieved successfully.', { application });
@@ -128,11 +94,11 @@ const applicationController = {
 
     cancelApplication: async (req, res) => {
         try {
-            const { clientUserId, applicationId } = req.params;
+            const { applicantId, applicationId } = req.params;
 
             const result = await applicationService.cancelApplication(
                 parseInt(applicationId),
-                parseInt(clientUserId)
+                parseInt(applicantId)
             );
 
             if (result.success) {
@@ -152,8 +118,8 @@ const applicationController = {
 
     getApplicationSummary: async (req, res) => {
         try {
-            const { clientUserId } = req.params;
-            const summary = await applicationService.getApplicationSummary(parseInt(clientUserId));
+            const { applicantId } = req.params;
+            const summary = await applicationService.getApplicationSummary(parseInt(applicantId));
             return ok(res, 'Application summary retrieved successfully.', { summary });
         } catch (error) {
             console.error('Get application summary error:', error);
@@ -165,8 +131,8 @@ const applicationController = {
 
     checkEligibility: async (req, res) => {
         try {
-            const { clientUserId } = req.params;
-            const eligibility = await applicationService.checkUserEligibility(parseInt(clientUserId));
+            const { applicantId } = req.params;
+            const eligibility = await applicationService.checkUserEligibility(parseInt(applicantId));
 
             const message = eligibility.eligible
                 ? 'Your account is verified and you are eligible to apply.'
@@ -185,9 +151,7 @@ const applicationController = {
         try {
             const filters = {
                 status: req.query.status,
-                device_id: req.query.device_id,
                 user_id: req.query.user_id,
-                user_type: req.query.user_type,
                 region: req.query.region,
                 start_date: req.query.start_date,
                 end_date: req.query.end_date,
@@ -288,33 +252,15 @@ const applicationController = {
 
     resubmitApplication: async (req, res) => {
         try {
-            const { clientUserId, applicationId } = req.params;
-            const { device_id } = req.body;
+            const { applicantId, applicationId } = req.params;
             const result = await applicationService.resubmitApplication(
                 parseInt(applicationId),
-                parseInt(clientUserId),
-                device_id ? parseInt(device_id) : null
+                parseInt(applicantId)
             );
             if (result.success) return ok(res, result.message, { application: result.application }, 201);
             return fail(res, result.message, 422);
         } catch (error) {
             return fail(res, error.message || 'Something went wrong.', 500);
-        }
-    },
-
-    placeOrder: async (req, res) => {
-        try {
-            const { applicationId } = req.params;
-            const { admin_op_user_id, notes } = req.body;
-            if (!admin_op_user_id) return fail(res, 'Admin user ID is required to place an order.', 400);
-            const result = await applicationService.placeOrder(
-                parseInt(applicationId), parseInt(admin_op_user_id), notes || null
-            );
-            if (result.success) return ok(res, result.message, { order: result.order }, 201);
-            return fail(res, result.message, result.message.includes('already') ? 409 : 422);
-        } catch (error) {
-            console.error('Place order error:', error);
-            return fail(res, error.message || 'Something went wrong placing the order. Please try again.', 500);
         }
     },
 };

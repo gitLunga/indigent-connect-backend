@@ -49,22 +49,6 @@ class ReportController {
         } catch (err) { return fail(res, err.message); }
     }
 
-    // GET /api/reports/inventory
-    // GET /api/reports/inventory/export
-    async inventoryPreview(req, res) {
-        try {
-            const { rows, meta } = await reportService.generateInventoryReport(req.user.userId);
-            return res.json({ success: true, data: { rows, count: rows.length, report: meta } });
-        } catch (err) { return fail(res, err.message); }
-    }
-
-    async inventoryExport(req, res) {
-        try {
-            const { csv } = await reportService.generateInventoryReport(req.user.userId);
-            sendCSV(res, `inventory_${Date.now()}.csv`, csv);
-        } catch (err) { return fail(res, err.message); }
-    }
-
     // GET /api/reports/sla
     // GET /api/reports/sla/export
     async slaPreview(req, res) {

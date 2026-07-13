@@ -60,10 +60,10 @@ class NotificationService {
                     n.message,
                     n.is_read,
                     n.created_at,
-                    cu.first_name as user_first_name,
-                    cu.last_name as user_last_name
+                    a.first_name as user_first_name,
+                    a.last_name as user_last_name
                 FROM notification n
-                         LEFT JOIN client_user cu ON n.user_id = cu.client_user_id AND n.user_type = 'Client'
+                         LEFT JOIN applicant a ON n.user_id = a.applicant_id AND n.user_type = 'Applicant'
                          LEFT JOIN operational_user ou ON n.user_id = ou.op_user_id AND n.user_type = 'Operational'
                 ORDER BY n.created_at DESC
                     LIMIT 100

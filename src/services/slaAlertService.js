@@ -5,9 +5,8 @@ const emailService        = require('./emailService');
 
 // ── Which roles are responsible per application stage ────────────────────────
 const STAGE_ROLES = {
-    Pending:         ['Manager', 'Admin'],
-    Pending_Finance: ['Finance', 'Admin'],
-    Approved:        ['Admin'],
+    Pending:            ['Intake_Clerk', 'Admin'],
+    Pending_Assessment: ['Assessment_Officer', 'Admin'],
 };
 
 // ── Deduplication: has an alert of this type already been sent today? ────────
@@ -49,7 +48,7 @@ async function runSlaAlerts() {
     let approaching = 0, breached = 0, skipped = 0;
 
     try {
-        // Fetch all approaching + breached applications with applicant/device info
+        // Fetch all approaching + breached applications with applicant info
         const cte = buildSlaCte();
         const res = await db.query(
             cte + `
@@ -61,12 +60,10 @@ async function runSlaAlerts() {
                 sc.days_in_stage,
                 sc.sla_percent_used,
                 sc.sla_status,
-                cu.first_name  AS applicant_first,
-                cu.last_name   AS applicant_last,
-                d.device_name
+                a.first_name  AS applicant_first,
+                a.last_name   AS applicant_last
             FROM sla_calc sc
-            JOIN client_user    cu ON sc.client_user_id = cu.client_user_id
-            JOIN device_catalog d  ON sc.device_id      = d.device_id
+            JOIN applicant a ON sc.applicant_id = a.applicant_id
             WHERE sc.sla_status IN ('approaching', 'breached')
             ORDER BY sc.sla_percent_used DESC`
         );
@@ -88,8 +85,8 @@ async function runSlaAlerts() {
                 : `SLA Warning — App #${app.application_id}`;
 
             const message = isBreached
-                ? `${applicantName}'s application for ${app.device_name} has been in ${app.stage_name} for ${daysElapsed} days — ${daysOver} day(s) past the ${slaDays}-day deadline. Immediate action required.`
-                : `${applicantName}'s application for ${app.device_name} has been in ${app.stage_name} for ${daysElapsed} days — ${daysLeft} day(s) remain before the ${slaDays}-day SLA is breached.`;
+                ? `${applicantName}'s application has been in ${app.stage_name} for ${daysElapsed} days — ${daysOver} day(s) past the ${slaDays}-day deadline. Immediate action required.`
+                : `${applicantName}'s application has been in ${app.stage_name} for ${daysElapsed} days — ${daysLeft} day(s) remain before the ${slaDays}-day SLA is breached.`;
 
             const users = await getResponsibleUsers(app.application_status);
 
@@ -114,7 +111,6 @@ async function runSlaAlerts() {
                     emailService.sendSlaBreachedAlert(user.email, user.first_name, {
                         applicationId: app.application_id,
                         applicantName,
-                        deviceName:    app.device_name,
                         stageName:     app.stage_name,
                         daysElapsed,
                         slaDays,
@@ -125,7 +121,6 @@ async function runSlaAlerts() {
                     emailService.sendSlaApproachingAlert(user.email, user.first_name, {
                         applicationId: app.application_id,
                         applicantName,
-                        deviceName:    app.device_name,
                         stageName:     app.stage_name,
                         daysElapsed,
                         slaDays,

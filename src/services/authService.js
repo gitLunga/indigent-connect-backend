@@ -1,7 +1,7 @@
 const crypto          = require('crypto');
 const db              = require('../config/db');
 const bcrypt          = require('bcrypt');
-const ClientUser      = require('../models/ClientUser');
+const Applicant       = require('../models/Applicant');
 const OperationalUser = require('../models/OperationalUser');
 const storage         = require('../config/localStorage');
 const tokenService    = require('./tokenService');
@@ -14,15 +14,15 @@ const RESET_RATE_LIMIT_MS = 5  * 60 * 1000; // 1 request per 5 min per email
 
 class AuthService {
 
-    // ── REGISTER CLIENT ───────────────────────────────────────────────────────
+    // ── REGISTER APPLICANT ────────────────────────────────────────────────────
 
     async registerUser(userData) {
         const {
-            title, first_name, last_name, email, phone_number, region, persal_id,
-            department_id, user_type, password
+            title, first_name, last_name, email, phone_number, region, id_number,
+            department_id, password
         } = userData;
 
-        if (!first_name || !last_name || !email || !password || !persal_id) {
+        if (!first_name || !last_name || !email || !password || !id_number) {
             throw new Error('Required fields missing');
         }
 
@@ -35,19 +35,19 @@ class AuthService {
             await client.query('BEGIN');
 
             const result = await client.query(
-                `INSERT INTO client_user
+                `INSERT INTO applicant
                      (title, first_name, last_name, email, phone_number, region,
-                      persal_id, department_id, user_type, password_hash, registration_status)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Pending') RETURNING *`,
+                      id_number, department_id, password_hash, registration_status)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'Pending') RETURNING *`,
                 [title, first_name, last_name, email, phone_number,
-                 region, persal_id, department_id, user_type, hashedPassword]
+                 region, id_number, department_id, hashedPassword]
             );
 
-            const user = new ClientUser(result.rows[0]);
+            const user = new Applicant(result.rows[0]);
 
             await auditService.log(client, {
-                actorId: user.client_user_id, actorType: 'Client',
-                action: 'CLIENT_REGISTERED', entityType: 'client_user', entityId: user.client_user_id,
+                actorId: user.applicant_id, actorType: 'Applicant',
+                action: 'APPLICANT_REGISTERED', entityType: 'applicant', entityId: user.applicant_id,
             });
 
             await client.query('COMMIT');
@@ -56,10 +56,10 @@ class AuthService {
             delete userResponse.password_hash;
 
             // Fire-and-forget — email failure must not block registration
-            emailService.sendWelcomeClient(email, first_name).catch(() => {});
+            emailService.sendWelcomeApplicant(email, first_name).catch(() => {});
 
-            const accessToken  = tokenService.generateAccessToken(userResponse.client_user_id, 'Client');
-            const refreshToken = await tokenService.generateRefreshToken(userResponse.client_user_id, 'Client');
+            const accessToken  = tokenService.generateAccessToken(userResponse.applicant_id, 'Applicant');
+            const refreshToken = await tokenService.generateRefreshToken(userResponse.applicant_id, 'Applicant');
 
             return { user: userResponse, accessToken, refreshToken };
         } catch (err) {
@@ -71,41 +71,31 @@ class AuthService {
     }
 
     // ── COMPLETE PROFILE ──────────────────────────────────────────────────────
+    // Uploads the applicant's supporting documents (ID, proof of income, proof
+    // of residence, affidavit of inability to pay) and marks the profile ready
+    // for intake review.
 
-    async completeProfile(clientUserId, profileData, files) {
-        const { network_provider, contract_duration_months, contract_end_date } = profileData;
-
-        if (!network_provider || !contract_duration_months || !contract_end_date) {
-            throw new Error('All profile fields are required');
-        }
-
+    async completeProfile(applicantId, files) {
         const uploadedPaths = [];
         const client = await db.connect();
 
         try {
             await client.query('BEGIN');
 
-            let invoicePath = null;
-            if (files.invoice_file) {
-                const f = Array.isArray(files.invoice_file) ? files.invoice_file[0] : files.invoice_file;
-                invoicePath = await storage.uploadFile(f.buffer, f.mimetype, 'invoices', 'invoice', clientUserId);
-                uploadedPaths.push(invoicePath);
-            }
-
             const userResult = await client.query(
-                `UPDATE client_user
-                 SET network_provider=$1, contract_duration_months=$2, contract_end_date=$3,
-                     invoice_path=$4, registration_status='Profile_Completed', updated_at=CURRENT_TIMESTAMP
-                 WHERE client_user_id=$5 RETURNING *`,
-                [network_provider, contract_duration_months, contract_end_date, invoicePath, clientUserId]
+                `UPDATE applicant
+                 SET registration_status='Profile_Completed', updated_at=CURRENT_TIMESTAMP
+                 WHERE applicant_id=$1 RETURNING *`,
+                [applicantId]
             );
-            if (userResult.rows.length === 0) throw new Error(`User ${clientUserId} not found`);
+            if (userResult.rows.length === 0) throw new Error(`User ${applicantId} not found`);
 
             const savedDocuments = [];
             const docDefs = [
                 { key: 'id_document',        type: 'ID',                 prefix: 'id',        required: true  },
-                { key: 'payslip_document',   type: 'Payslip',            prefix: 'payslip',   required: true  },
+                { key: 'income_document',    type: 'Proof_of_Income',    prefix: 'income',    required: true  },
                 { key: 'residence_document', type: 'Proof_of_Residence', prefix: 'residence', required: false },
+                { key: 'affidavit_document', type: 'Affidavit',          prefix: 'affidavit', required: false },
             ];
 
             for (const def of docDefs) {
@@ -114,23 +104,22 @@ class AuthService {
                     continue;
                 }
                 const f = Array.isArray(files[def.key]) ? files[def.key][0] : files[def.key];
-                const savedPath = await storage.uploadFile(f.buffer, f.mimetype, 'documents', def.prefix, clientUserId);
+                const savedPath = await storage.uploadFile(f.buffer, f.mimetype, 'documents', def.prefix, applicantId);
                 uploadedPaths.push(savedPath);
 
                 const docResult = await client.query(
-                    `INSERT INTO document (client_user_id, document_type, file_path, document_status, upload_date)
+                    `INSERT INTO document (applicant_id, document_type, file_path, document_status, upload_date)
                      VALUES ($1,$2,$3,'Pending',CURRENT_TIMESTAMP)
                      RETURNING document_id, document_type, file_path, upload_date`,
-                    [clientUserId, def.type, savedPath]
+                    [applicantId, def.type, savedPath]
                 );
                 if (docResult.rows.length === 0) throw new Error(`Failed to insert ${def.type} record`);
                 savedDocuments.push(docResult.rows[0]);
             }
 
             await auditService.log(client, {
-                actorId: clientUserId, actorType: 'Client',
-                action: 'PROFILE_COMPLETED', entityType: 'client_user', entityId: clientUserId,
-                newValue: { network_provider, contract_duration_months, contract_end_date },
+                actorId: applicantId, actorType: 'Applicant',
+                action: 'PROFILE_COMPLETED', entityType: 'applicant', entityId: applicantId,
             });
 
             await client.query('COMMIT');
@@ -154,7 +143,7 @@ class AuthService {
     async registerOperationalUser(userData, createdByAdminId = null) {
         const { title, first_name, last_name, email, user_role, password, department_id } = userData;
 
-        const validRoles = ['Admin', 'MTN_Staff', 'Approver', 'Manager', 'Finance'];
+        const validRoles = ['Admin', 'Intake_Clerk', 'Assessment_Officer', 'Supervisor'];
         if (!validRoles.includes(user_role)) {
             throw new Error(`Invalid user role. Must be one of: ${validRoles.join(', ')}`);
         }
@@ -204,19 +193,19 @@ class AuthService {
         }
     }
 
-    // ── LOGIN CLIENT ──────────────────────────────────────────────────────────
+    // ── LOGIN APPLICANT ───────────────────────────────────────────────────────
 
-    async loginClientUser(loginData, ipAddress = null) {
+    async loginApplicantUser(loginData, ipAddress = null) {
         const { email, password } = loginData;
 
-        const result = await db.query(`SELECT * FROM client_user WHERE email = $1`, [email]);
+        const result = await db.query(`SELECT * FROM applicant WHERE email = $1`, [email]);
 
         if (result.rows.length === 0) {
             await auditService.logLoginAttempt(email, ipAddress, false);
             throw new Error('Invalid email or password');
         }
 
-        const user = new ClientUser(result.rows[0]);
+        const user = new Applicant(result.rows[0]);
         const isValid = await bcrypt.compare(password, user.password_hash);
         await auditService.logLoginAttempt(email, ipAddress, isValid);
         if (!isValid) throw new Error('Invalid email or password');
@@ -228,8 +217,8 @@ class AuthService {
         const userResponse = { ...user };
         delete userResponse.password_hash;
 
-        const accessToken  = tokenService.generateAccessToken(userResponse.client_user_id, 'Client');
-        const refreshToken = await tokenService.generateRefreshToken(userResponse.client_user_id, 'Client');
+        const accessToken  = tokenService.generateAccessToken(userResponse.applicant_id, 'Applicant');
+        const refreshToken = await tokenService.generateRefreshToken(userResponse.applicant_id, 'Applicant');
 
         return { user: userResponse, accessToken, refreshToken };
     }
@@ -273,7 +262,7 @@ class AuthService {
         const { email, password } = loginData;
 
         let result = await db.query(
-            `SELECT *, 'client' as table_type FROM client_user WHERE email = $1`, [email]
+            `SELECT *, 'applicant' as table_type FROM applicant WHERE email = $1`, [email]
         );
         if (result.rows.length === 0) {
             result = await db.query(
@@ -290,10 +279,10 @@ class AuthService {
         const userData = result.rows[0];
         let user, userType, userId, role = null, departmentId = null, mustChangePassword = false, hasGlobalAccess = false;
 
-        if (userData.table_type === 'client') {
-            user       = new ClientUser(userData);
-            userType   = 'Client';
-            userId     = user.client_user_id;
+        if (userData.table_type === 'applicant') {
+            user       = new Applicant(userData);
+            userType   = 'Applicant';
+            userId     = user.applicant_id;
             departmentId = user.department_id || null;
         } else {
             user              = new OperationalUser(userData);
@@ -328,9 +317,9 @@ class AuthService {
         try {
             await client.query('BEGIN');
 
-            let row, table, idCol;
-            if (userType === 'Client') {
-                table = 'client_user'; idCol = 'client_user_id';
+            let table, idCol;
+            if (userType === 'Applicant') {
+                table = 'applicant'; idCol = 'applicant_id';
             } else {
                 table = 'operational_user'; idCol = 'op_user_id';
             }
@@ -356,7 +345,7 @@ class AuthService {
                 );
             } else {
                 await client.query(
-                    `UPDATE client_user SET password_hash=$1, updated_at=NOW() WHERE client_user_id=$2`,
+                    `UPDATE applicant SET password_hash=$1, updated_at=NOW() WHERE applicant_id=$2`,
                     [newHash, userId]
                 );
             }
@@ -385,12 +374,12 @@ class AuthService {
         // Find user in either table
         let userRow = null, userType = null;
 
-        const clientResult = await db.query(
-            `SELECT client_user_id AS id, first_name, email FROM client_user WHERE email = $1`, [email]
+        const applicantResult = await db.query(
+            `SELECT applicant_id AS id, first_name, email FROM applicant WHERE email = $1`, [email]
         );
-        if (clientResult.rows.length > 0) {
-            userRow  = clientResult.rows[0];
-            userType = 'Client';
+        if (applicantResult.rows.length > 0) {
+            userRow  = applicantResult.rows[0];
+            userType = 'Applicant';
         } else {
             const opResult = await db.query(
                 `SELECT op_user_id AS id, first_name, email FROM operational_user WHERE email = $1 AND is_deleted = false`,
@@ -455,10 +444,10 @@ class AuthService {
             const newHash = await bcrypt.hash(newPassword, 10);
             let userId, firstName;
 
-            if (stored.user_type === 'Client') {
+            if (stored.user_type === 'Applicant') {
                 const r = await client.query(
-                    `UPDATE client_user SET password_hash=$1, updated_at=NOW()
-                     WHERE email=$2 RETURNING client_user_id AS id, first_name`,
+                    `UPDATE applicant SET password_hash=$1, updated_at=NOW()
+                     WHERE email=$2 RETURNING applicant_id AS id, first_name`,
                     [newHash, stored.email]
                 );
                 if (r.rows.length === 0) throw new Error('User not found.');
@@ -483,7 +472,7 @@ class AuthService {
 
             await auditService.log(client, {
                 actorId: userId, actorType: stored.user_type,
-                action: 'PASSWORD_RESET', entityType: stored.user_type === 'Client' ? 'client_user' : 'operational_user',
+                action: 'PASSWORD_RESET', entityType: stored.user_type === 'Applicant' ? 'applicant' : 'operational_user',
                 entityId: userId,
             });
 

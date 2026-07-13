@@ -23,25 +23,16 @@ async function getApplicationDetail(client, applicationId) {
                a.submission_date,
                a.last_updated,
                a.rejection_reason,
-               d.device_id,
-               d.device_name,
-               d.model,
-               d.manufacturer,
-               d.plan_name,
-               d.plan_details,
-               d.monthly_cost,
-               d.contract_duration_months,
-               cu.client_user_id,
-               cu.title                                                      AS applicant_title,
-               cu.first_name                                                 AS applicant_first_name,
-               cu.last_name                                                  AS applicant_last_name,
-               cu.email                                                      AS applicant_email,
-               cu.phone_number                                               AS applicant_phone,
-               cu.region                                                     AS applicant_region,
-               cu.persal_id,
-               cu.department_id,
-               cu.user_type                                                  AS applicant_type,
-               cu.registration_status,
+               ap.applicant_id,
+               ap.title                                                      AS applicant_title,
+               ap.first_name                                                 AS applicant_first_name,
+               ap.last_name                                                  AS applicant_last_name,
+               ap.email                                                      AS applicant_email,
+               ap.phone_number                                               AS applicant_phone,
+               ap.region                                                     AS applicant_region,
+               ap.id_number,
+               ap.department_id,
+               ap.registration_status,
                (SELECT json_agg(ap_inner ORDER BY ap_inner.approval_date ASC)
                 FROM (SELECT ap2.approval_id,
                              ap2.approval_stage,
@@ -55,8 +46,7 @@ async function getApplicationDetail(client, applicationId) {
                                JOIN operational_user ou ON ap2.approver_op_user_id = ou.op_user_id
                       WHERE ap2.application_id = a.application_id) ap_inner) AS approval_history
         FROM application a
-                 JOIN device_catalog d ON a.device_id = d.device_id
-                 JOIN client_user cu ON a.client_user_id = cu.client_user_id
+                 JOIN applicant ap ON a.applicant_id = ap.applicant_id
         WHERE a.application_id = $1
     `, [applicationId]);
 
@@ -78,13 +68,11 @@ class ApproverService {
     }
 
     // ── SHARED: Application stats ──────────────────────────────────────────────
-// src/services/approverService.js - Completely rewritten getApproverStats
-
     async getApproverStats(approverId, approverRole) {
         const client = await db.connect();
         try {
-            const ownedStatus = approverRole === 'Manager' ? 'Pending' : 'Pending_Finance';
-            const ownedStage = approverRole === 'Manager' ? 'manager' : 'finance';
+            const ownedStatus = approverRole === 'Intake_Clerk' ? 'Pending' : 'Pending_Assessment';
+            const ownedStage = approverRole === 'Intake_Clerk' ? 'intake' : 'assessment';
 
             // Single query using CTEs — uses exactly 1 connection instead of 4
             const result = await client.query(`
@@ -120,8 +108,6 @@ class ApproverService {
                 throw new Error(`User with ID ${approverId} not found in operational_user table`);
             }
 
-           // console.log(`User found: ${row.user_role}, expected: ${approverRole}`);
-
             return {
                 pending_in_queue: parseInt(row.pending_count || 0),
                 total_approved: parseInt(row.approved_count || 0),
@@ -136,8 +122,8 @@ class ApproverService {
         }
     }
 
-    // ── MANAGER QUEUE ──────────────────────────────────────────────────────────
-    async getManagerQueue(filters = {}) {
+    // ── INTAKE QUEUE ───────────────────────────────────────────────────────────
+    async getIntakeQueue(filters = {}) {
         const client = await db.connect();
         try {
             const params = ['Pending'];
@@ -145,11 +131,11 @@ class ApproverService {
             let idx = 2;
 
             if (filters.region) {
-                clauses.push(`cu.region = $${idx++}`);
+                clauses.push(`ap.region = $${idx++}`);
                 params.push(filters.region);
             }
             if (filters.department_id) {
-                clauses.push(`cu.department_id = $${idx++}`);
+                clauses.push(`ap.department_id = $${idx++}`);
                 params.push(filters.department_id);
             }
             if (filters.date_from) {
@@ -169,19 +155,12 @@ class ApproverService {
                        a.application_status,
                        a.submission_date,
                        a.last_updated,
-                       cu.title      AS applicant_title,
-                       cu.first_name AS applicant_first_name,
-                       cu.last_name  AS applicant_last_name,
-                       cu.region     AS applicant_region,
-                       cu.department_id,
-                       cu.user_type  AS applicant_type,
-                       cu.persal_id,
-                       d.device_name,
-                       d.model,
-                       d.manufacturer,
-                       d.plan_name,
-                       d.monthly_cost,
-                       d.contract_duration_months,
+                       ap.title      AS applicant_title,
+                       ap.first_name AS applicant_first_name,
+                       ap.last_name  AS applicant_last_name,
+                       ap.region     AS applicant_region,
+                       ap.department_id,
+                       ap.id_number,
                        ROUND(
                                EXTRACT(EPOCH FROM (NOW() - a.submission_date)) / 86400
                        )::int                                                    AS days_waiting,
@@ -201,8 +180,7 @@ class ApproverService {
                            999
                        )                                                         AS sla_percent_used
                 FROM application a
-                         JOIN client_user cu ON a.client_user_id = cu.client_user_id
-                         JOIN device_catalog d ON a.device_id = d.device_id
+                         JOIN applicant ap ON a.applicant_id = ap.applicant_id
                 WHERE ${clauses.join(' AND ')}
                 ORDER BY a.submission_date ASC LIMIT $${idx + 1}
                 OFFSET $${idx + 2}
@@ -212,7 +190,7 @@ class ApproverService {
             const countResult = await client.query(`
                 SELECT COUNT(*) AS total
                 FROM application a
-                         JOIN client_user cu ON a.client_user_id = cu.client_user_id
+                         JOIN applicant ap ON a.applicant_id = ap.applicant_id
                 WHERE ${clauses.join(' AND ')}
             `, params);
 
@@ -223,14 +201,14 @@ class ApproverService {
                 offset,
             };
         } catch (error) {
-            throw new Error(friendlyError(error, 'fetching manager queue'));
+            throw new Error(friendlyError(error, 'fetching intake queue'));
         } finally {
             client.release();
         }
     }
 
-    // ── MANAGER APPROVE ────────────────────────────────────────────────────────
-    async managerApprove(applicationId, managerId, notes = null) {
+    // ── INTAKE APPROVE ─────────────────────────────────────────────────────────
+    async intakeApprove(applicationId, intakeClerkId, notes = null) {
         let client = null;
         try {
             client = await db.connect();
@@ -241,14 +219,14 @@ class ApproverService {
 
             if (app.application_status !== 'Pending') {
                 throw new Error(
-                    `This application cannot be approved at the manager stage — ` +
+                    `This application cannot be approved at the intake stage — ` +
                     `current status is "${app.application_status}".`
                 );
             }
 
             await client.query(`
                 UPDATE application
-                SET application_status = 'Pending_Finance',
+                SET application_status = 'Pending_Assessment',
                     last_updated       = NOW()
                 WHERE application_id = $1
             `, [applicationId]);
@@ -256,59 +234,59 @@ class ApproverService {
             await client.query(`
                 INSERT INTO approval
                 (application_id, approver_op_user_id, approval_status, approval_stage, approval_date, notes)
-                VALUES ($1, $2, 'Approved', 'manager', NOW(), $3)
-            `, [applicationId, managerId, notes]);
+                VALUES ($1, $2, 'Approved', 'intake', NOW(), $3)
+            `, [applicationId, intakeClerkId, notes]);
 
             await auditService.log(client, {
-                actorId:    managerId,
+                actorId:    intakeClerkId,
                 actorType:  'Operational',
-                action:     'APPLICATION_APPROVED_MANAGER',
+                action:     'APPLICATION_APPROVED_INTAKE',
                 entityType: 'application',
                 entityId:   applicationId,
                 oldValue:   { status: 'Pending' },
-                newValue:   { status: 'Pending_Finance', notes },
+                newValue:   { status: 'Pending_Assessment', notes },
             });
 
             await notificationService.createNotification(
-                app.client_user_id,
-                'Client',
-                'Application Approved by Manager',
-                `Your application for the ${app.device_name} (${app.plan_name}) has been approved by your manager and has been forwarded to Finance for budget approval.`
+                app.applicant_id,
+                'Applicant',
+                'Application Approved at Intake',
+                `Your application has been approved at intake and has been forwarded for means-test assessment.`
             );
 
-            const financeUsers = await client.query(`
+            const assessmentUsers = await client.query(`
                 SELECT op_user_id
                 FROM operational_user
-                WHERE user_role = 'Finance'
+                WHERE user_role = 'Assessment_Officer'
             `);
 
-            for (const fu of financeUsers.rows) {
+            for (const au of assessmentUsers.rows) {
                 await notificationService.createNotification(
-                    fu.op_user_id,
+                    au.op_user_id,
                     'Operational',
-                    'New Application Awaiting Finance Approval',
-                    `Application #${applicationId} for ${app.applicant_first_name} ${app.applicant_last_name} — ${app.device_name} (R${app.monthly_cost}/month) has been approved by the manager and requires your financial review.`
+                    'New Application Awaiting Assessment',
+                    `Application #${applicationId} for ${app.applicant_first_name} ${app.applicant_last_name} has been approved at intake and requires your means-test assessment.`
                 );
             }
 
             await client.query('COMMIT');
 
             emailService.sendApplicationApprovedByManager(
-                app.applicant_email, app.applicant_first_name, app.device_name, applicationId
+                app.applicant_email, app.applicant_first_name, applicationId
             ).catch(() => {});
 
             return {
                 success: true,
-                message: `Application #${applicationId} has been approved and forwarded to Finance.`,
+                message: `Application #${applicationId} has been approved and forwarded for assessment.`,
                 application_id: applicationId,
-                new_status: 'Pending_Finance',
+                new_status: 'Pending_Assessment',
             };
 
         } catch (error) {
             if (client) {
                 await client.query('ROLLBACK');
             }
-            console.error('managerApprove error:', error);
+            console.error('intakeApprove error:', error);
             return {success: false, message: friendlyError(error, 'approving application')};
         } finally {
             if (client) {
@@ -317,8 +295,8 @@ class ApproverService {
         }
     }
 
-    // ── MANAGER REJECT ─────────────────────────────────────────────────────────
-    async managerReject(applicationId, managerId, rejectionReason) {
+    // ── INTAKE REJECT ──────────────────────────────────────────────────────────
+    async intakeReject(applicationId, intakeClerkId, rejectionReason) {
         let client = null;
         try {
             client = await db.connect();
@@ -329,7 +307,7 @@ class ApproverService {
 
             if (app.application_status !== 'Pending') {
                 throw new Error(
-                    `This application cannot be rejected at the manager stage — ` +
+                    `This application cannot be rejected at the intake stage — ` +
                     `current status is "${app.application_status}".`
                 );
             }
@@ -349,13 +327,13 @@ class ApproverService {
             await client.query(`
                 INSERT INTO approval
                 (application_id, approver_op_user_id, approval_status, approval_stage, approval_date, notes)
-                VALUES ($1, $2, 'Rejected', 'manager', NOW(), $3)
-            `, [applicationId, managerId, rejectionReason.trim()]);
+                VALUES ($1, $2, 'Rejected', 'intake', NOW(), $3)
+            `, [applicationId, intakeClerkId, rejectionReason.trim()]);
 
             await auditService.log(client, {
-                actorId:    managerId,
+                actorId:    intakeClerkId,
                 actorType:  'Operational',
-                action:     'APPLICATION_REJECTED_MANAGER',
+                action:     'APPLICATION_REJECTED_INTAKE',
                 entityType: 'application',
                 entityId:   applicationId,
                 oldValue:   { status: 'Pending' },
@@ -363,16 +341,16 @@ class ApproverService {
             });
 
             await notificationService.createNotification(
-                app.client_user_id,
-                'Client',
-                'Application Rejected by Manager',
-                `Your application for the ${app.device_name} has not been approved by your manager. Reason: ${rejectionReason}. Please contact your manager if you have questions.`
+                app.applicant_id,
+                'Applicant',
+                'Application Rejected at Intake',
+                `Your application has not been approved at intake. Reason: ${rejectionReason}. Please contact your local office if you have questions.`
             );
 
             await client.query('COMMIT');
 
             emailService.sendApplicationRejected(
-                app.applicant_email, app.applicant_first_name, app.device_name, applicationId, rejectionReason
+                app.applicant_email, app.applicant_first_name, applicationId, rejectionReason
             ).catch(() => {});
 
             return {
@@ -386,7 +364,7 @@ class ApproverService {
             if (client) {
                 await client.query('ROLLBACK');
             }
-            console.error('managerReject error:', error);
+            console.error('intakeReject error:', error);
             return {success: false, message: friendlyError(error, 'rejecting application')};
         } finally {
             if (client) {
@@ -395,20 +373,20 @@ class ApproverService {
         }
     }
 
-    // ── FINANCE QUEUE ──────────────────────────────────────────────────────────
-    async getFinanceQueue(filters = {}) {
+    // ── ASSESSMENT QUEUE ───────────────────────────────────────────────────────
+    async getAssessmentQueue(filters = {}) {
         const client = await db.connect();
         try {
-            const params = ['Pending_Finance'];
+            const params = ['Pending_Assessment'];
             const clauses = [`a.application_status = $1`];
             let idx = 2;
 
             if (filters.region) {
-                clauses.push(`cu.region = $${idx++}`);
+                clauses.push(`ap.region = $${idx++}`);
                 params.push(filters.region);
             }
             if (filters.department_id) {
-                clauses.push(`cu.department_id = $${idx++}`);
+                clauses.push(`ap.department_id = $${idx++}`);
                 params.push(filters.department_id);
             }
             if (filters.date_from) {
@@ -428,57 +406,50 @@ class ApproverService {
                        a.application_status,
                        a.submission_date,
                        a.last_updated,
-                       cu.title                                                          AS applicant_title,
-                       cu.first_name                                                     AS applicant_first_name,
-                       cu.last_name                                                      AS applicant_last_name,
-                       cu.region                                                         AS applicant_region,
-                       cu.department_id,
-                       cu.user_type                                                      AS applicant_type,
-                       cu.persal_id,
-                       d.device_name,
-                       d.model,
-                       d.monthly_cost,
-                       d.contract_duration_months,
-                       ROUND((d.monthly_cost * d.contract_duration_months):: numeric, 2) AS total_contract_value,
-                       ap_mgr.notes                                                      AS manager_notes,
-                       mgr.first_name                                                     AS manager_first_name,
-                       mgr.last_name                                                      AS manager_last_name,
-                       ap_mgr.approval_date                                               AS manager_approval_date,
-                       -- Finance SLA measured from when manager approved, not submission date
+                       ap.title                                                          AS applicant_title,
+                       ap.first_name                                                     AS applicant_first_name,
+                       ap.last_name                                                      AS applicant_last_name,
+                       ap.region                                                         AS applicant_region,
+                       ap.department_id,
+                       ap.id_number,
+                       ap_intake.notes                                                    AS intake_notes,
+                       intake.first_name                                                  AS intake_first_name,
+                       intake.last_name                                                   AS intake_last_name,
+                       ap_intake.approval_date                                            AS intake_approval_date,
+                       -- Assessment SLA measured from when intake approved, not submission date
                        ROUND(
-                           EXTRACT(EPOCH FROM (NOW() - COALESCE(ap_mgr.approval_date, a.submission_date))) / 86400
+                           EXTRACT(EPOCH FROM (NOW() - COALESCE(ap_intake.approval_date, a.submission_date))) / 86400
                        )::int                                                             AS days_waiting,
                        $${idx}::int                                                       AS sla_days,
                        CASE
-                           WHEN EXTRACT(EPOCH FROM (NOW() - COALESCE(ap_mgr.approval_date, a.submission_date))) / 86400 > $${idx}
+                           WHEN EXTRACT(EPOCH FROM (NOW() - COALESCE(ap_intake.approval_date, a.submission_date))) / 86400 > $${idx}
                                THEN 'breached'
-                           WHEN EXTRACT(EPOCH FROM (NOW() - COALESCE(ap_mgr.approval_date, a.submission_date))) / 86400 > $${idx} * 0.8
+                           WHEN EXTRACT(EPOCH FROM (NOW() - COALESCE(ap_intake.approval_date, a.submission_date))) / 86400 > $${idx} * 0.8
                                THEN 'approaching'
                            ELSE 'within'
                        END                                                                AS sla_status,
                        LEAST(
                            ROUND(
-                               EXTRACT(EPOCH FROM (NOW() - COALESCE(ap_mgr.approval_date, a.submission_date))) / 86400
+                               EXTRACT(EPOCH FROM (NOW() - COALESCE(ap_intake.approval_date, a.submission_date))) / 86400
                                / NULLIF($${idx}, 0) * 100
                            )::int,
                            999
                        )                                                                  AS sla_percent_used
                 FROM application a
-                         JOIN client_user cu ON a.client_user_id = cu.client_user_id
-                         JOIN device_catalog d ON a.device_id = d.device_id
-                         LEFT JOIN approval ap_mgr ON ap_mgr.application_id = a.application_id
-                    AND ap_mgr.approval_stage = 'manager'
-                         LEFT JOIN operational_user mgr ON ap_mgr.approver_op_user_id = mgr.op_user_id
+                         JOIN applicant ap ON a.applicant_id = ap.applicant_id
+                         LEFT JOIN approval ap_intake ON ap_intake.application_id = a.application_id
+                    AND ap_intake.approval_stage = 'intake'
+                         LEFT JOIN operational_user intake ON ap_intake.approver_op_user_id = intake.op_user_id
                 WHERE ${clauses.join(' AND ')}
                 ORDER BY a.submission_date ASC LIMIT $${idx + 1}
                 OFFSET $${idx + 2}
-            `, [...params, SLA.Pending_Finance.sla_days, limit, offset]);
+            `, [...params, SLA.Pending_Assessment.sla_days, limit, offset]);
             idx += 3;
 
             const countResult = await client.query(`
                 SELECT COUNT(*) AS total
                 FROM application a
-                         JOIN client_user cu ON a.client_user_id = cu.client_user_id
+                         JOIN applicant ap ON a.applicant_id = ap.applicant_id
                 WHERE ${clauses.join(' AND ')}
             `, params);
 
@@ -489,14 +460,14 @@ class ApproverService {
                 offset,
             };
         } catch (error) {
-            throw new Error(friendlyError(error, 'fetching finance queue'));
+            throw new Error(friendlyError(error, 'fetching assessment queue'));
         } finally {
             client.release();
         }
     }
 
-    // ── FINANCE APPROVE ────────────────────────────────────────────────────────
-    async financeApprove(applicationId, financeUserId, notes = null) {
+    // ── ASSESSMENT APPROVE ─────────────────────────────────────────────────────
+    async assessmentApprove(applicationId, assessmentOfficerId, notes = null) {
         let client = null;
         try {
             client = await db.connect();
@@ -505,9 +476,9 @@ class ApproverService {
             const app = await getApplicationDetail(client, applicationId);
             if (!app) throw new Error(`Application #${applicationId} not found.`);
 
-            if (app.application_status !== 'Pending_Finance') {
+            if (app.application_status !== 'Pending_Assessment') {
                 throw new Error(
-                    `This application cannot be approved at the finance stage — ` +
+                    `This application cannot be approved at the assessment stage — ` +
                     `current status is "${app.application_status}".`
                 );
             }
@@ -522,24 +493,24 @@ class ApproverService {
             await client.query(`
                 INSERT INTO approval
                 (application_id, approver_op_user_id, approval_status, approval_stage, approval_date, notes)
-                VALUES ($1, $2, 'Approved', 'finance', NOW(), $3)
-            `, [applicationId, financeUserId, notes]);
+                VALUES ($1, $2, 'Approved', 'assessment', NOW(), $3)
+            `, [applicationId, assessmentOfficerId, notes]);
 
             await auditService.log(client, {
-                actorId:    financeUserId,
+                actorId:    assessmentOfficerId,
                 actorType:  'Operational',
-                action:     'APPLICATION_APPROVED_FINANCE',
+                action:     'APPLICATION_APPROVED_ASSESSMENT',
                 entityType: 'application',
                 entityId:   applicationId,
-                oldValue:   { status: 'Pending_Finance' },
+                oldValue:   { status: 'Pending_Assessment' },
                 newValue:   { status: 'Approved', notes },
             });
 
             await notificationService.createNotification(
-                app.client_user_id,
-                'Client',
+                app.applicant_id,
+                'Applicant',
                 'Application Fully Approved',
-                `Great news! Your application for the ${app.device_name} (${app.plan_name}) has been fully approved. The administrator will now place the order with MTN and you will be notified when your device is on its way.`
+                `Great news! Your application has been fully approved. You will be notified once your service enrollment is set up.`
             );
 
             const admins = await client.query(`
@@ -552,20 +523,20 @@ class ApproverService {
                 await notificationService.createNotification(
                     admin.op_user_id,
                     'Operational',
-                    'New Order Ready to Place',
-                    `Application #${applicationId} for ${app.applicant_first_name} ${app.applicant_last_name} — ${app.device_name} has been fully approved. Please place the MTN order.`
+                    'Application Ready for Enrollment',
+                    `Application #${applicationId} for ${app.applicant_first_name} ${app.applicant_last_name} has been fully approved and is ready for service enrollment.`
                 );
             }
 
             await client.query('COMMIT');
 
             emailService.sendApplicationFullyApproved(
-                app.applicant_email, app.applicant_first_name, app.device_name, applicationId
+                app.applicant_email, app.applicant_first_name, applicationId
             ).catch(() => {});
 
             return {
                 success: true,
-                message: `Application #${applicationId} has been fully approved. Admin has been notified to place the MTN order.`,
+                message: `Application #${applicationId} has been fully approved.`,
                 application_id: applicationId,
                 new_status: 'Approved',
             };
@@ -574,7 +545,7 @@ class ApproverService {
             if (client) {
                 await client.query('ROLLBACK');
             }
-            console.error('financeApprove error:', error);
+            console.error('assessmentApprove error:', error);
             return {success: false, message: friendlyError(error, 'approving application')};
         } finally {
             if (client) {
@@ -583,8 +554,8 @@ class ApproverService {
         }
     }
 
-    // ── FINANCE REJECT ─────────────────────────────────────────────────────────
-    async financeReject(applicationId, financeUserId, rejectionReason) {
+    // ── ASSESSMENT REJECT ──────────────────────────────────────────────────────
+    async assessmentReject(applicationId, assessmentOfficerId, rejectionReason) {
         let client = null;
         try {
             client = await db.connect();
@@ -593,9 +564,9 @@ class ApproverService {
             const app = await getApplicationDetail(client, applicationId);
             if (!app) throw new Error(`Application #${applicationId} not found.`);
 
-            if (app.application_status !== 'Pending_Finance') {
+            if (app.application_status !== 'Pending_Assessment') {
                 throw new Error(
-                    `This application cannot be rejected at the finance stage — ` +
+                    `This application cannot be rejected at the assessment stage — ` +
                     `current status is "${app.application_status}".`
                 );
             }
@@ -615,42 +586,42 @@ class ApproverService {
             await client.query(`
                 INSERT INTO approval
                 (application_id, approver_op_user_id, approval_status, approval_stage, approval_date, notes)
-                VALUES ($1, $2, 'Rejected', 'finance', NOW(), $3)
-            `, [applicationId, financeUserId, rejectionReason.trim()]);
+                VALUES ($1, $2, 'Rejected', 'assessment', NOW(), $3)
+            `, [applicationId, assessmentOfficerId, rejectionReason.trim()]);
 
             await auditService.log(client, {
-                actorId:    financeUserId,
+                actorId:    assessmentOfficerId,
                 actorType:  'Operational',
-                action:     'APPLICATION_REJECTED_FINANCE',
+                action:     'APPLICATION_REJECTED_ASSESSMENT',
                 entityType: 'application',
                 entityId:   applicationId,
-                oldValue:   { status: 'Pending_Finance' },
+                oldValue:   { status: 'Pending_Assessment' },
                 newValue:   { status: 'Rejected', rejection_reason: rejectionReason.trim() },
             });
 
             await notificationService.createNotification(
-                app.client_user_id,
-                'Client',
-                'Application Rejected by Finance',
-                `Unfortunately your application for the ${app.device_name} has been rejected at the finance stage. Reason: ${rejectionReason}. Please contact your regional finance office if you have questions.`
+                app.applicant_id,
+                'Applicant',
+                'Application Rejected at Assessment',
+                `Unfortunately your application has been rejected at the assessment stage. Reason: ${rejectionReason}. Please contact your local office if you have questions.`
             );
 
             if (app.approval_history?.length) {
-                const managerApproval = app.approval_history.find(h => h.approval_stage === 'manager');
-                if (managerApproval) {
-                    const managerRow = await client.query(
+                const intakeApproval = app.approval_history.find(h => h.approval_stage === 'intake');
+                if (intakeApproval) {
+                    const intakeRow = await client.query(
                         `SELECT op_user_id
                          FROM approval
                          WHERE application_id = $1
-                           AND approval_stage = 'manager' LIMIT 1`,
+                           AND approval_stage = 'intake' LIMIT 1`,
                         [applicationId]
                     );
-                    if (managerRow.rows.length) {
+                    if (intakeRow.rows.length) {
                         await notificationService.createNotification(
-                            managerRow.rows[0].op_user_id,
+                            intakeRow.rows[0].op_user_id,
                             'Operational',
-                            'Application Rejected at Finance Stage',
-                            `Application #${applicationId} that you approved has been rejected by Finance. Reason: ${rejectionReason}.`
+                            'Application Rejected at Assessment Stage',
+                            `Application #${applicationId} that you approved has been rejected at assessment. Reason: ${rejectionReason}.`
                         );
                     }
                 }
@@ -660,7 +631,7 @@ class ApproverService {
 
             return {
                 success: true,
-                message: `Application #${applicationId} has been rejected at the finance stage.`,
+                message: `Application #${applicationId} has been rejected at the assessment stage.`,
                 application_id: applicationId,
                 new_status: 'Rejected',
             };
@@ -669,7 +640,7 @@ class ApproverService {
             if (client) {
                 await client.query('ROLLBACK');
             }
-            console.error('financeReject error:', error);
+            console.error('assessmentReject error:', error);
             return {success: false, message: friendlyError(error, 'rejecting application')};
         } finally {
             if (client) {
@@ -702,8 +673,8 @@ class ApproverService {
             throw new Error(friendlyError(error, 'fetching application history'));
         }
     }
-    // ── BULK MANAGER APPROVE ──────────────────────────────────────────────────
-    async bulkManagerApprove(applicationIds, managerId, notes = null) {
+    // ── BULK INTAKE APPROVE ────────────────────────────────────────────────────
+    async bulkIntakeApprove(applicationIds, intakeClerkId, notes = null) {
         const client = await db.connect();
         try {
             await client.query('BEGIN');
@@ -717,28 +688,28 @@ class ApproverService {
                     continue;
                 }
                 await client.query(
-                    `UPDATE application SET application_status='Pending_Finance', last_updated=NOW() WHERE application_id=$1`,
+                    `UPDATE application SET application_status='Pending_Assessment', last_updated=NOW() WHERE application_id=$1`,
                     [appId]
                 );
                 await client.query(
                     `INSERT INTO approval (application_id, approver_op_user_id, approval_status, approval_stage, approval_date, notes)
-                     VALUES ($1,$2,'Approved','manager',NOW(),$3)`,
-                    [appId, managerId, notes]
+                     VALUES ($1,$2,'Approved','intake',NOW(),$3)`,
+                    [appId, intakeClerkId, notes]
                 );
                 await auditService.log(client, {
-                    actorId: managerId, actorType: 'Operational',
-                    action: 'APPLICATION_APPROVED_MANAGER_BULK', entityType: 'application', entityId: appId,
-                    oldValue: { status: 'Pending' }, newValue: { status: 'Pending_Finance' },
+                    actorId: intakeClerkId, actorType: 'Operational',
+                    action: 'APPLICATION_APPROVED_INTAKE_BULK', entityType: 'application', entityId: appId,
+                    oldValue: { status: 'Pending' }, newValue: { status: 'Pending_Assessment' },
                 });
-                results.push({ application_id: appId, success: true, new_status: 'Pending_Finance' });
+                results.push({ application_id: appId, applicant_id: app.applicant_id, success: true, new_status: 'Pending_Assessment' });
             }
 
             await client.query('COMMIT');
 
             // Fire-and-forget notifications
             for (const r of results.filter(r => r.success)) {
-                notificationService.createNotification(r.application_id, 'Client',
-                    'Application Approved by Manager', 'Your application has been approved by your manager and forwarded to Finance.'
+                notificationService.createNotification(r.applicant_id, 'Applicant',
+                    'Application Approved at Intake', 'Your application has been approved at intake and forwarded for assessment.'
                 ).catch(() => {});
             }
 
@@ -752,8 +723,8 @@ class ApproverService {
         }
     }
 
-    // ── BULK MANAGER REJECT ───────────────────────────────────────────────────
-    async bulkManagerReject(applicationIds, managerId, rejectionReason) {
+    // ── BULK INTAKE REJECT ─────────────────────────────────────────────────────
+    async bulkIntakeReject(applicationIds, intakeClerkId, rejectionReason) {
         if (!rejectionReason?.trim()) throw new Error('A rejection reason is required for bulk rejection.');
         const client = await db.connect();
         try {
@@ -773,12 +744,12 @@ class ApproverService {
                 );
                 await client.query(
                     `INSERT INTO approval (application_id, approver_op_user_id, approval_status, approval_stage, approval_date, notes)
-                     VALUES ($1,$2,'Rejected','manager',NOW(),$3)`,
-                    [appId, managerId, rejectionReason.trim()]
+                     VALUES ($1,$2,'Rejected','intake',NOW(),$3)`,
+                    [appId, intakeClerkId, rejectionReason.trim()]
                 );
                 await auditService.log(client, {
-                    actorId: managerId, actorType: 'Operational',
-                    action: 'APPLICATION_REJECTED_MANAGER_BULK', entityType: 'application', entityId: appId,
+                    actorId: intakeClerkId, actorType: 'Operational',
+                    action: 'APPLICATION_REJECTED_INTAKE_BULK', entityType: 'application', entityId: appId,
                     oldValue: { status: 'Pending' }, newValue: { status: 'Rejected', rejection_reason: rejectionReason.trim() },
                 });
                 results.push({ application_id: appId, success: true, new_status: 'Rejected' });
@@ -796,8 +767,8 @@ class ApproverService {
         }
     }
 
-    // ── BULK FINANCE APPROVE ──────────────────────────────────────────────────
-    async bulkFinanceApprove(applicationIds, financeUserId, notes = null) {
+    // ── BULK ASSESSMENT APPROVE ────────────────────────────────────────────────
+    async bulkAssessmentApprove(applicationIds, assessmentOfficerId, notes = null) {
         const client = await db.connect();
         try {
             await client.query('BEGIN');
@@ -805,7 +776,7 @@ class ApproverService {
 
             for (const appId of applicationIds) {
                 const app = await getApplicationDetail(client, appId);
-                if (!app || app.application_status !== 'Pending_Finance') {
+                if (!app || app.application_status !== 'Pending_Assessment') {
                     results.push({ application_id: appId, success: false,
                         message: `Skipped: status is "${app?.application_status || 'not found'}"` });
                     continue;
@@ -816,13 +787,13 @@ class ApproverService {
                 );
                 await client.query(
                     `INSERT INTO approval (application_id, approver_op_user_id, approval_status, approval_stage, approval_date, notes)
-                     VALUES ($1,$2,'Approved','finance',NOW(),$3)`,
-                    [appId, financeUserId, notes]
+                     VALUES ($1,$2,'Approved','assessment',NOW(),$3)`,
+                    [appId, assessmentOfficerId, notes]
                 );
                 await auditService.log(client, {
-                    actorId: financeUserId, actorType: 'Operational',
-                    action: 'APPLICATION_APPROVED_FINANCE_BULK', entityType: 'application', entityId: appId,
-                    oldValue: { status: 'Pending_Finance' }, newValue: { status: 'Approved' },
+                    actorId: assessmentOfficerId, actorType: 'Operational',
+                    action: 'APPLICATION_APPROVED_ASSESSMENT_BULK', entityType: 'application', entityId: appId,
+                    oldValue: { status: 'Pending_Assessment' }, newValue: { status: 'Approved' },
                 });
                 results.push({ application_id: appId, success: true, new_status: 'Approved' });
             }
@@ -839,8 +810,8 @@ class ApproverService {
         }
     }
 
-    // ── BULK FINANCE REJECT ───────────────────────────────────────────────────
-    async bulkFinanceReject(applicationIds, financeUserId, rejectionReason) {
+    // ── BULK ASSESSMENT REJECT ─────────────────────────────────────────────────
+    async bulkAssessmentReject(applicationIds, assessmentOfficerId, rejectionReason) {
         if (!rejectionReason?.trim()) throw new Error('A rejection reason is required for bulk rejection.');
         const client = await db.connect();
         try {
@@ -849,7 +820,7 @@ class ApproverService {
 
             for (const appId of applicationIds) {
                 const app = await getApplicationDetail(client, appId);
-                if (!app || app.application_status !== 'Pending_Finance') {
+                if (!app || app.application_status !== 'Pending_Assessment') {
                     results.push({ application_id: appId, success: false,
                         message: `Skipped: status is "${app?.application_status || 'not found'}"` });
                     continue;
@@ -860,13 +831,13 @@ class ApproverService {
                 );
                 await client.query(
                     `INSERT INTO approval (application_id, approver_op_user_id, approval_status, approval_stage, approval_date, notes)
-                     VALUES ($1,$2,'Rejected','finance',NOW(),$3)`,
-                    [appId, financeUserId, rejectionReason.trim()]
+                     VALUES ($1,$2,'Rejected','assessment',NOW(),$3)`,
+                    [appId, assessmentOfficerId, rejectionReason.trim()]
                 );
                 await auditService.log(client, {
-                    actorId: financeUserId, actorType: 'Operational',
-                    action: 'APPLICATION_REJECTED_FINANCE_BULK', entityType: 'application', entityId: appId,
-                    oldValue: { status: 'Pending_Finance' }, newValue: { status: 'Rejected', rejection_reason: rejectionReason.trim() },
+                    actorId: assessmentOfficerId, actorType: 'Operational',
+                    action: 'APPLICATION_REJECTED_ASSESSMENT_BULK', entityType: 'application', entityId: appId,
+                    oldValue: { status: 'Pending_Assessment' }, newValue: { status: 'Rejected', rejection_reason: rejectionReason.trim() },
                 });
                 results.push({ application_id: appId, success: true, new_status: 'Rejected' });
             }
@@ -883,16 +854,16 @@ class ApproverService {
         }
     }
 
-    // ── MY CLIENTS — clients in the same department as the caller ─────────────
-    async getClientsByDepartment(departmentId, filters = {}) {
+    // ── MY APPLICANTS — applicants in the same department as the caller ───────
+    async getApplicantsByDepartment(departmentId, filters = {}) {
         const client = await db.connect();
         try {
             const params  = [departmentId];
-            const clauses = [`cu.department_id = $1`];
+            const clauses = [`ap.department_id = $1`];
             let idx = 2;
 
             if (filters.registration_status) {
-                clauses.push(`cu.registration_status = $${idx++}`);
+                clauses.push(`ap.registration_status = $${idx++}`);
                 params.push(filters.registration_status);
             }
 
@@ -901,34 +872,33 @@ class ApproverService {
 
             const result = await client.query(`
                 SELECT
-                    cu.client_user_id,
-                    cu.title,
-                    cu.first_name,
-                    cu.last_name,
-                    cu.email,
-                    cu.phone_number,
-                    cu.region,
-                    cu.persal_id,
-                    cu.department_id,
-                    cu.user_type,
-                    cu.registration_status,
-                    cu.created_at,
+                    ap.applicant_id,
+                    ap.title,
+                    ap.first_name,
+                    ap.last_name,
+                    ap.email,
+                    ap.phone_number,
+                    ap.region,
+                    ap.id_number,
+                    ap.department_id,
+                    ap.registration_status,
+                    ap.created_at,
                     COUNT(a.application_id)                                            AS total_applications,
-                    COUNT(a.application_id) FILTER (WHERE a.application_status = 'Pending')          AS pending,
-                    COUNT(a.application_id) FILTER (WHERE a.application_status = 'Pending_Finance')  AS pending_finance,
-                    COUNT(a.application_id) FILTER (WHERE a.application_status = 'Approved')         AS approved,
-                    COUNT(a.application_id) FILTER (WHERE a.application_status = 'Rejected')         AS rejected
-                FROM client_user cu
-                LEFT JOIN application a ON a.client_user_id = cu.client_user_id
+                    COUNT(a.application_id) FILTER (WHERE a.application_status = 'Pending')            AS pending,
+                    COUNT(a.application_id) FILTER (WHERE a.application_status = 'Pending_Assessment')  AS pending_assessment,
+                    COUNT(a.application_id) FILTER (WHERE a.application_status = 'Approved')            AS approved,
+                    COUNT(a.application_id) FILTER (WHERE a.application_status = 'Rejected')            AS rejected
+                FROM applicant ap
+                LEFT JOIN application a ON a.applicant_id = ap.applicant_id
                 WHERE ${clauses.join(' AND ')}
-                GROUP BY cu.client_user_id
-                ORDER BY cu.last_name ASC
+                GROUP BY ap.applicant_id
+                ORDER BY ap.last_name ASC
                 LIMIT $${idx} OFFSET $${idx + 1}
             `, [...params, limit, offset]);
 
             const countResult = await client.query(`
                 SELECT COUNT(*) AS total
-                FROM client_user cu
+                FROM applicant ap
                 WHERE ${clauses.join(' AND ')}
             `, params);
 
@@ -940,7 +910,7 @@ class ApproverService {
                 offset,
             };
         } catch (error) {
-            throw new Error(friendlyError(error, 'fetching department clients'));
+            throw new Error(friendlyError(error, 'fetching department applicants'));
         } finally {
             client.release();
         }
